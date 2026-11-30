@@ -55,11 +55,10 @@ def read_symbols(elf):
     return {symbol.name: symbol for symbol in elf.get_section_by_name('.symtab').iter_symbols()
             if symbol.name}
 
-def select_iram_sections(payload, requested):
+def select_iram_sections(payload, requested, symbols):
     """Select whole executable input sections; report co-resident functions too."""
     sections = list(payload.iter_sections())
     names = [section.name for section in sections]
-    symbols = read_symbols(payload)
     selected = set()
     for name in requested:
         if not re.fullmatch(r'[A-Za-z_][A-Za-z_0-9.]*', name):
@@ -104,9 +103,10 @@ def build(args):
     payload = read_elf(args.payload)
     requested = sorted(set(line.split('#', 1)[0].strip()
                            for line in manifest.read_text().splitlines()) - {''})
-    selection = select_iram_sections(payload, requested)
+    input_symbols = read_symbols(payload)
+    selection = select_iram_sections(payload, requested, input_symbols)
     keep_iram_symbols = [n for rec in selection for n in rec['functions']]
-    sha256 = read_symbols(payload).get(SHA256_COMPRESS_EXPORT)
+    sha256 = input_symbols.get(SHA256_COMPRESS_EXPORT)
     optional_exports = ()
     if sha256 is not None:
         if sha256['st_info']['type'] != 'STT_FUNC' or not isinstance(sha256['st_shndx'], int):
@@ -118,12 +118,11 @@ def build(args):
         *['--keep-symbol=' + name
           for name in (*EXPORTS, *optional_exports, 's31_radio_fw_abi_version', *keep_iram_symbols)],
         args.payload, stripped)
-    if selection:
-        renamed = out / 'radio-xip-selected.o'
-        run(prefix + 'objcopy',
-            *['--rename-section=' + rec['section'] + '=.s31_tx_iram.' + str(i)
-              for i, rec in enumerate(selection)], stripped, renamed)
-        stripped = renamed
+    renamed = out / 'radio-xip-selected.o'
+    run(prefix + 'objcopy',
+        *['--rename-section=' + rec['section'] + '=.s31_tx_iram.' + str(i)
+          for i, rec in enumerate(selection)], stripped, renamed)
+    stripped = renamed
     payload = read_elf(stripped)
     payload_symbols = read_symbols(payload)
     abi = payload_symbols['s31_radio_fw_abi_version']
@@ -273,11 +272,10 @@ def build(args):
     import_obj = read_elf(out / 'radio-xip-imports.o')
     report['imports_iram_bytes'] = import_obj.get_section_by_name(imports_section)['sh_size']
     report['imports_iram_function_addresses'] = {n: sym(n) for n in functions}
-    if selection:
-        report['wifi_iram_requested'] = requested
-        report['wifi_iram_sections'] = selection
-        report['wifi_iram_function_addresses'] = {
-            n: sym(n) for rec in selection for n in rec['functions'] if n in image_symbols}
+    report['wifi_iram_requested'] = requested
+    report['wifi_iram_sections'] = selection
+    report['wifi_iram_function_addresses'] = {
+        n: sym(n) for rec in selection for n in rec['functions'] if n in image_symbols}
     args.output.with_suffix('.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps({k: v for k, v in report.items() if not isinstance(v, (dict, list))}))
 
