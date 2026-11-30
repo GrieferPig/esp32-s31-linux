@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: BSD-2-Clause
-ifeq ($(BR2_RISCV_USE_MMU),y)
 P4_FIRMWARE_VERSION = fw-v0.3.2
-P4_FIRMWARE_DL_SUBDIR = p4-firmware/$(P4_FIRMWARE_VERSION)
-else
-P4_FIRMWARE_VERSION = fw-v0.3.1
-endif
 P4_FIRMWARE_SITE = https://github.com/GrieferPig/esp32-s31-linux-firmware/releases/download/$(P4_FIRMWARE_VERSION)
 P4_FIRMWARE_SOURCE = p4-firmware-inputs.tar
 P4_FIRMWARE_STRIP_COMPONENTS = 0
