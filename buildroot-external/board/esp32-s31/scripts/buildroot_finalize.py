@@ -22,8 +22,11 @@ def assemble_flash(boards):
     for board in boards:
         dtb = f"esp32s31-{board}.dtb"
         image = f"s31-{board}_full_flash.bin"
+        rootfs = "rootfs-generic.squashfs" if board == "generic" else "rootfs.squashfs"
         configs.append("\nimage " + flash_template.replace("@FLASH_IMAGE@", image)
-                       .replace("@BOARD_DTB@", dtb))
+                       .replace("@BOARD_DTB@", dtb).replace("@BOARD_ROOTFS@", rootfs))
+        if board == "generic":
+            artifacts.append(rootfs)
         artifacts.extend((dtb, image))
     with TemporaryDirectory(prefix="s31-genimage-") as temp:
         config = Path(temp) / "genimage.cfg"
