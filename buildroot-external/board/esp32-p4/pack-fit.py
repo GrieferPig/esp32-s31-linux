@@ -82,7 +82,7 @@ with tempfile.TemporaryDirectory(dir=out) as td:
 
     its = t / "p4.its"
     its.write_text(
-        '/dts-v1/; / { description = "ESP32-P4 rev1.3 NOMMU Linux"; '
+        '/dts-v1/; / { description = "ESP32-P4 rev1.3 native MMU Linux"; '
         "#address-cells = <1>; images {\n"
         + "\n".join(nodes)
         + '\n}; configurations { default = "p4"; p4 { firmware = "uboot"; '

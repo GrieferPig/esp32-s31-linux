@@ -10,8 +10,8 @@ ESP32_DT_SITE_METHOD = local
 ESP32_DT_LICENSE = GPL-2.0-only
 ESP32_DT_DEPENDENCIES = linux
 
-# Link the kernel source tree's portable libfdt sources. The Buildroot dtc
-# package requires shared libraries, which are unavailable on P4 NOMMU.
+# Link the kernel source tree's portable libfdt sources directly rather than
+# building the Buildroot dtc package.
 ESP32_DT_LIBFDT = $(LINUX_DIR)/scripts/dtc/libfdt
 
 define ESP32_DT_BUILD_CMDS

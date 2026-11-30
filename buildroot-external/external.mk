@@ -2,14 +2,29 @@ include $(sort $(wildcard $(BR2_EXTERNAL_ESP32_S31_PATH)/toolchain/*/*.mk))
 include $(sort $(wildcard $(BR2_EXTERNAL_ESP32_S31_PATH)/package/*/*.mk))
 
 ifeq ($(BR2_PACKAGE_P4_FIRMWARE),y)
-# The P4 kernel uses the ESP compiler. Userspace uses Buildroot's NOMMU toolchain.
+# The P4 kernel uses the ESP compiler.
 P4_CROSS_COMPILE ?= riscv32-esp-elf-
 LINUX_MAKE_FLAGS += CROSS_COMPILE="$(P4_CROSS_COMPILE)"
-# NOMMU userspace uses FLAT binaries. Kernel modules are still ELF.
 LINUX_MAKE_FLAGS += INSTALL_MOD_STRIP=1
 # Kbuild adds this include path for O= builds. Use the driver's existing
 # kernel stdint shim when Buildroot builds inside the Linux source tree.
 LINUX_MAKE_FLAGS += CFLAGS_esp32p4-dsi.o=-I$(LINUX_DIR)/drivers/video/fbdev
+endif
+
+# ESP32-P4 native MMU userspace builds musl static-pie (ET_DYN, no PT_INTERP).
+# BR2_STATIC_LIBS=y appends -static and enables BusyBox CONFIG_STATIC, which
+# overrides GCC's -static-pie startfile spec (picking crt1.o instead of rcrt1.o).
+ifneq ($(filter -static-pie,$(call qstrip,$(BR2_TARGET_LDFLAGS))),)
+TARGET_CFLAGS := $(filter-out -static,$(TARGET_CFLAGS)) -fPIE
+TARGET_CXXFLAGS := $(filter-out -static,$(TARGET_CXXFLAGS)) -fPIE
+TARGET_FCFLAGS := $(filter-out -static,$(TARGET_FCFLAGS)) -fPIE
+TARGET_LDFLAGS := $(filter-out -static,$(TARGET_LDFLAGS))
+GCC_COMMON_TARGET_LDFLAGS := $(filter-out -static-pie,$(GCC_COMMON_TARGET_LDFLAGS))
+BUSYBOX_LDFLAGS := $(filter-out -static-pie,$(BUSYBOX_LDFLAGS))
+BUSYBOX_CFLAGS_busybox += -static-pie
+define BUSYBOX_PREFER_STATIC
+	$(call KCONFIG_DISABLE_OPT,CONFIG_STATIC)
+endef
 endif
 
 # Generic uses the same S31 kernel and userspace as CoreBoard, with its own

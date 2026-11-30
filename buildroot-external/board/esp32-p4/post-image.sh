@@ -9,6 +9,6 @@ for board in generic waveshare-wifi6-dev-kit; do
 	python3 "$board_dir/pack-fit.py" --mkimage "$HOST_DIR/bin/mkimage" \
 		--rootfs "$images/rootfs.squashfs" \
 		"$images/spl-p4-200.bin" "$images/uboot-p4.bin" \
-		"$images/xipImage" "$images/esp32p4-$board.dtb" "$out"
+		"$images/xipImage" "$images/esp32p4-$board-mmu.dtb" "$out"
 	mv "$out/p4_full_flash.bin" "$images/p4-${board}_full_flash.bin"
 done

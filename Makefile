@@ -15,7 +15,7 @@ else ifeq ($(TARGET),esp32s31-korvo)
 DEFCONFIG := esp32s31_defconfig
 KORVO_DEFCONFIG := $(OUTPUT)/.korvo_defconfig
 else ifeq ($(TARGET),esp32p4)
-DEFCONFIG := esp32p4_rootfs_defconfig
+DEFCONFIG := esp32p4_defconfig
 else
 $(error Unknown TARGET "$(TARGET)"; use esp32s31, esp32s31-korvo or esp32p4)
 endif
