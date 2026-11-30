@@ -53,10 +53,10 @@ jobs:
       - name: Build S31 full-flash images
         run: make TARGET=esp32s31 JOBS="$BR2_JLEVEL" image
 
-      - name: Build P4 full-flash images
+      - name: Build P4 NOMMU full-flash images
         run: make TARGET=esp32p4 JOBS="$BR2_JLEVEL" image
 
-      - name: Stage full-flash images
+      - name: Stage S31 and P4 NOMMU images
         run: |
           mkdir -p "$RUNNER_TEMP/full-flash-images"
           install -m 0644 \
@@ -64,6 +64,19 @@ jobs:
             out-buildroot-esp32s31-korvo/images/s31-korvo_full_flash.bin \
             out-buildroot-esp32p4/images/p4-{generic,waveshare-wifi6-dev-kit}_full_flash.bin \
             "$RUNNER_TEMP/full-flash-images/"
+
+      - name: Build P4 native MMU full-flash images
+        run: |
+          # The native MMU build needs space for its own GCC and Linux trees.
+          rm -rf -- out-buildroot-esp32s31/build out-buildroot-esp32s31-korvo/build out-buildroot-esp32p4/build
+          make TARGET=esp32p4-mmu JOBS="$BR2_JLEVEL" image
+
+      - name: Stage P4 native MMU images
+        run: |
+          for board in generic waveshare-wifi6-dev-kit; do
+            install -m 0644 "out-buildroot-esp32p4-mmu/images/p4-${board}_full_flash.bin" \
+              "$RUNNER_TEMP/full-flash-images/p4-${board}-mmu_full_flash.bin"
+          done
 
       - name: Upload full-flash images
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
