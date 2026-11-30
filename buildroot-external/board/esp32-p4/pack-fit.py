@@ -19,6 +19,7 @@ def run(*cmd):
 p = argparse.ArgumentParser()
 for key in ("spl", "uboot", "linux", "dtb", "out"):
     p.add_argument(key, type=Path)
+p.add_argument("--native-mmu", action="store_true")
 p.add_argument("--mkimage", default="mkimage")
 p.add_argument("--rootfs", required=True, type=Path)
 a = p.parse_args()
@@ -81,8 +82,9 @@ with tempfile.TemporaryDirectory(dir=out) as td:
         )
 
     its = t / "p4.its"
+    memory_model = "native MMU" if a.native_mmu else "NOMMU"
     its.write_text(
-        '/dts-v1/; / { description = "ESP32-P4 rev1.3 NOMMU Linux"; '
+        f'/dts-v1/; / {{ description = "ESP32-P4 rev1.3 {memory_model} Linux"; '
         "#address-cells = <1>; images {\n"
         + "\n".join(nodes)
         + '\n}; configurations { default = "p4"; p4 { firmware = "uboot"; '

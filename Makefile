@@ -16,8 +16,10 @@ DEFCONFIG := esp32s31_defconfig
 KORVO_DEFCONFIG := $(OUTPUT)/.korvo_defconfig
 else ifeq ($(TARGET),esp32p4)
 DEFCONFIG := esp32p4_rootfs_defconfig
+else ifeq ($(TARGET),esp32p4-mmu)
+DEFCONFIG := esp32p4_mmu_defconfig
 else
-$(error Unknown TARGET "$(TARGET)"; use esp32s31, esp32s31-korvo or esp32p4)
+$(error Unknown TARGET "$(TARGET)"; use esp32s31, esp32s31-korvo, esp32p4 or esp32p4-mmu)
 endif
 
 BUILDROOT = $(MAKE) -C "$(BUILDROOT_SOURCE)" O="$(OUTPUT)" \
@@ -59,7 +61,7 @@ linux: $(OUTPUT)/.config
 	$(BUILDROOT) linux
 
 help:
-	@printf '%s\n' 'make image TARGET=esp32s31 or TARGET=esp32p4' \
+	@printf '%s\n' 'make image TARGET=esp32s31, TARGET=esp32p4 or TARGET=esp32p4-mmu' \
 		'make image TARGET=esp32s31-korvo builds only the Korvo image' \
 		'make linux TARGET=... builds the kernel without assembling the image' \
 		'Use OUT_ROOT=... to select an independent Buildroot output directory'

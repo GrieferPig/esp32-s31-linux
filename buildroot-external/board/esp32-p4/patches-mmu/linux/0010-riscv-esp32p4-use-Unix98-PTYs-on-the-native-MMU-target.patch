@@ -1,0 +1,42 @@
+From f11cf6d01e1e8841f2b1102377ca15697dca6263 Mon Sep 17 00:00:00 2001
+From: GrieferPig <grieferpig@163.com>
+Date: Sun, 29 Nov 2026 14:37:17 -0800
+Subject: [PATCH] riscv: esp32p4: use Unix98 PTYs on the native MMU target
+
+The 32 MiB P4 native MMU build uses 64 KiB pages. At devtmpfs setup
+shmem_default_max_inodes() allows 229 inodes. The inherited BSD PTY
+configuration requests 256 static master/slave pairs. On hardware,
+149 BSD master entries and 64 numbered VTs were already present when
+shmem inode allocation for the /dev/log socket returned -ENOSPC.
+OpenOCD showed zero remaining inode space at the failed syslogd bind.
+
+Select the on-demand Unix98 PTY path used by Buildroot devpts and
+omit the legacy static pairs from this board configuration. The
+hardware memory window is described in ESP32-P4 TRM ch.9 System and
+Memory, 9.3.3.1 External Memory Address Mapping. The inode budget is
+a Linux tmpfs policy.
+
+Three independent RTS cold boots entered BusyBox login ash on the
+official Buildroot rootfs. OpenOCD saw syslogd receive klogd's first
+84-byte message on each boot. At the interactive reader 128 devtmpfs
+inodes were still available. After login syslogd held a nonempty
+messages file with its write offset at EOF.
+---
+ arch/riscv/configs/esp32p4_mmu_defconfig | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/riscv/configs/esp32p4_mmu_defconfig b/arch/riscv/configs/esp32p4_mmu_defconfig
+index e657be74f16e..f070efba7b94 100644
+--- a/arch/riscv/configs/esp32p4_mmu_defconfig
++++ b/arch/riscv/configs/esp32p4_mmu_defconfig
+@@ -36,6 +36,7 @@ CONFIG_DEVTMPFS_MOUNT=y
+ CONFIG_PROC_FS=y
+ CONFIG_SYSFS=y
+ CONFIG_TTY=y
++# CONFIG_LEGACY_PTYS is not set
+ CONFIG_VT=y
+ CONFIG_VT_CONSOLE=y
+ CONFIG_SERIAL_ESP32=y
+-- 
+2.43.0
+

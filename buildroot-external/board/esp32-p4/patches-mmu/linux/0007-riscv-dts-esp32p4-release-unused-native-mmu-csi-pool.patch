@@ -1,0 +1,36 @@
+From fd28051c3182d15d31d6ea5f52b98d46dc65cc92 Mon Sep 17 00:00:00 2001
+From: GrieferPig <grieferpig@163.com>
+Date: Sun, 29 Nov 2026 12:33:12 -0800
+Subject: [PATCH] riscv: dts: esp32p4: release the unused native-MMU CSI pool
+
+The inherited CSI driver is available only with NOMMU. Disable the camera and its fixed 3 MiB DMA pool in the native-MMU board DT so the page allocator can use this PSRAM.
+
+TRM ch.34 CSI Bridge: OpenOCD read CSI_BRIG_CSI_EN_REG as zero. On a 32 MiB boot, the kernel reported reserved memory falling from 6400 KiB to 3328 KiB, and reached PID 1.
+---
+ .../esp32p4-waveshare-wifi6-dev-kit-mmu.dts         | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/arch/riscv/boot/dts/espressif/esp32p4-waveshare-wifi6-dev-kit-mmu.dts b/arch/riscv/boot/dts/espressif/esp32p4-waveshare-wifi6-dev-kit-mmu.dts
+index 93f73807f85b..6a51ed34de9c 100644
+--- a/arch/riscv/boot/dts/espressif/esp32p4-waveshare-wifi6-dev-kit-mmu.dts
++++ b/arch/riscv/boot/dts/espressif/esp32p4-waveshare-wifi6-dev-kit-mmu.dts
+@@ -12,3 +12,16 @@ chosen {
+ 	/* TRM ch.9.3.3.1 System and Memory - external RAM address window. */
+ 	reg = <0x48000000 0x02000000>;
+ };
++
++/*
++ * The inherited CSI driver requires NOMMU. Its fixed DMA pool can remain
++ * available to Linux in this native-MMU profile.
++ * TRM ch.34 CSI Bridge: CSI_BRIG_CSI_EN_REG.CSI_BRIG_CSI_BRIG_EN.
++ */
++&{/soc/i2c@500c5000/camera@36} {
++	status = "disabled";
++};
++
++&camera_buffers {
++	status = "disabled";
++};
+-- 
+2.43.0
+

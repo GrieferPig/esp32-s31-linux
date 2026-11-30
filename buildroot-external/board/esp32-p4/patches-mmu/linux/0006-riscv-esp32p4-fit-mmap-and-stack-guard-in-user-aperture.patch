@@ -1,0 +1,71 @@
+From 0e3fc557c47012b11849b1b1f8fedac65033a2d5 Mon Sep 17 00:00:00 2001
+From: GrieferPig <grieferpig@163.com>
+Date: Sun, 29 Nov 2026 12:21:12 -0800
+Subject: [PATCH] riscv: esp32p4: fit mmap and stack guard in the user aperture
+
+Retain a 1 MiB default stack guard with 64 KiB pages. Search the entire user aperture when a mapping does not fit above the preferred mmap base, while preserving VMA gaps, fixed address bounds, and the command-line guard override.
+
+OpenOCD read back the previous 16 MiB guard and captured ENOMEM for mmap of 17 MiB. The fixed image read back a 1 MiB guard and reached anonymous page allocation. The old camera reservation independently limits physical memory.
+---
+ arch/riscv/mm/esp32p4_mmu.c | 20 +++++++++++++++++---
+ 1 file changed, 17 insertions(+), 3 deletions(-)
+
+diff --git a/arch/riscv/mm/esp32p4_mmu.c b/arch/riscv/mm/esp32p4_mmu.c
+index 27eb59dd70d9..f640f4fc5a67 100644
+--- a/arch/riscv/mm/esp32p4_mmu.c
++++ b/arch/riscv/mm/esp32p4_mmu.c
+@@ -1508,19 +1508,22 @@ unsigned long arch_get_unmapped_area(struct file *filp, unsigned long addr,
+ 	struct mm_struct *mm = current->mm;
+ 	struct vm_area_struct *vma;
+ 	struct vm_unmapped_area_info info = {};
++	unsigned long area;
+ 
+ 	if (len > P4_MMU_USER_END - P4_MMU_USER_START)
+ 		return -ENOMEM;
+ 
+ 	if (flags & MAP_FIXED) {
+-		if (addr < P4_MMU_USER_START || addr + len > P4_MMU_USER_END)
++		if (addr < P4_MMU_USER_START || addr >= P4_MMU_USER_END ||
++		    len > P4_MMU_USER_END - addr)
+ 			return -EINVAL;
+ 		return addr;
+ 	}
+ 
+ 	if (addr) {
+ 		addr = PAGE_ALIGN(addr);
+-		if (addr >= P4_MMU_USER_START && addr + len <= P4_MMU_USER_END) {
++		if (addr >= P4_MMU_USER_START && addr < P4_MMU_USER_END &&
++		    len <= P4_MMU_USER_END - addr) {
+ 			vma = find_vma(mm, addr);
+ 			if (!vma || addr + len <= vm_start_gap(vma))
+ 				return addr;
+@@ -1530,7 +1533,12 @@ unsigned long arch_get_unmapped_area(struct file *filp, unsigned long addr,
+ 	info.length = len;
+ 	info.low_limit = max_t(unsigned long, mm->mmap_base, P4_MMU_USER_START);
+ 	info.high_limit = P4_MMU_USER_END;
+-	return vm_unmapped_area(&info);
++	area = vm_unmapped_area(&info);
++	if (area == -ENOMEM && info.low_limit > P4_MMU_USER_START) {
++		info.low_limit = P4_MMU_USER_START;
++		area = vm_unmapped_area(&info);
++	}
++	return area;
+ }
+ 
+ /* ---- Compact Software Page-Table Slab Allocators ---- */
+@@ -1655,6 +1663,12 @@ void __init esp32p4_mmu_init_boot(void)
+ 	u32 pwr, s, linear_slots;
+ 
+ 	static_assert(PAGE_SHIFT == P4_MMU_SLOT_SHIFT);
++	/*
++	 * Retain the standard 1 MiB stack guard with the 64 KiB PSRAM
++	 * pages used by the mapping in TRM ch.7.3.3.1. Command-line
++	 * parsing runs later and can set an explicit page count.
++	 */
++	stack_guard_gap = 1UL << 20;
+ 	if (ram_start != P4_MMU_PSRAM_BASE || ram_end <= ram_start ||
+ 	    ram_end > P4_MMU_LINEAR_END || !IS_ALIGNED(ram_end, PAGE_SIZE))
+ 		panic("esp32p4-mmu: unsupported PSRAM range [%pa, %pa)\n",
+-- 
+2.43.0
+

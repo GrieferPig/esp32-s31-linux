@@ -1,0 +1,346 @@
+From 03b3b2b0b0f7498bd2f312c940ef3f5478fc38e1 Mon Sep 17 00:00:00 2001
+From: GrieferPig <grieferpig@163.com>
+Date: Sat, 28 Nov 2026 23:09:14 -0800
+Subject: [PATCH] riscv: esp32p4: preserve firmware PMP entries
+
+ESP32-P4 v1.3 TRM ch.1.10.1, Standard Physical Memory Protection, specifies a 128-byte minimum granule and immutable locked entries. Reserve the locked entries and any TOR predecessor, then allocate and verify the signal return mapping from the writable per-hart PMP entries.
+
+On a 32 MiB v1.3 board, two RTS resets left firmware slots 0, 1, 2 and 15 intact. JTAG read back slot 3 as 0x1d with pmpaddr3 0x10142e8f, covering the aligned trampoline at 0x4050ba00. The later shared-cache fault still prevents user-space verification.
+---
+ arch/riscv/include/asm/esp32p4_mmu.h |   2 +-
+ arch/riscv/mm/esp32p4_mmu.c          | 210 +++++++++++++++++----------
+ 2 files changed, 136 insertions(+), 76 deletions(-)
+
+diff --git a/arch/riscv/include/asm/esp32p4_mmu.h b/arch/riscv/include/asm/esp32p4_mmu.h
+index 11b69499996c..16cbd3dc4b2c 100644
+--- a/arch/riscv/include/asm/esp32p4_mmu.h
++++ b/arch/riscv/include/asm/esp32p4_mmu.h
+@@ -24,7 +24,7 @@ struct esp32p4_mmu_ctx {
+ 	u8  slot_perms[P4_MMU_USER_SLOTS];
+ };
+ 
+-extern const u32 esp32p4_sigreturn_trampoline[16];
++extern const u32 esp32p4_sigreturn_trampoline[];
+ 
+ void __init esp32p4_mmu_init_boot(void);
+ void esp32p4_mmu_init_secondary_cpu(void);
+diff --git a/arch/riscv/mm/esp32p4_mmu.c b/arch/riscv/mm/esp32p4_mmu.c
+index 050e5183c259..cd6d566c4d1c 100644
+--- a/arch/riscv/mm/esp32p4_mmu.c
++++ b/arch/riscv/mm/esp32p4_mmu.c
+@@ -8,8 +8,9 @@
+  *  - Linux 64 KiB software page tables (PGDIR_SHIFT=26, 1024 PTEs = 4 KiB) are
+  *    the sole authoritative source of VA->PA translations and permissions.
+  *  - Hardware PSRAM MSPI0 MMU acts as a shared translation cache; per-hart PMP
+- *    acts as a software-managed permission cache (slot 0 = 64B R+X sigreturn
+- *    trampoline; slots 1..15 = 15 dynamic user grants; NO global RAM grant).
++ *    acts as a software-managed permission cache. One available entry
++ *    grants R+X to the sigreturn trampoline. Other available entries hold
++ *    dynamic user grants, with no global RAM grant.
+  */
+ 
+ #include <linux/kernel.h>
+@@ -50,25 +51,24 @@
+ #define P4_PMP_R		0x01U
+ #define P4_PMP_W		0x02U
+ #define P4_PMP_X		0x04U
+-#define P4_PMP_A_OFF		0x00U
++#define P4_PMP_A_TOR		0x08U
+ #define P4_PMP_A_NAPOT		0x18U
+-
+-/* Slot 0: 64-byte read-only + exec sigreturn trampoline; slots 1..15: user grants */
+-#define P4_PMP_SIG_SLOT		0
+-#define P4_PMP_DYN_START	1
+-#define P4_PMP_DYN_COUNT	15
++#define P4_PMP_A_MASK		0x18U
++#define P4_PMP_L		0x80U
++#define P4_PMP_SLOTS		16
++#define P4_PMP_CFG_WORDS		(P4_PMP_SLOTS / 4)
++#define P4_PMP_DYN_MAX		(P4_PMP_SLOTS - 1)
++#define P4_PMP_GRANULE		128U
+ 
+ /*
+- * 64-byte aligned read-only+exec U-mode signal return trampoline.
+- * Encodes: li a7, __NR_rt_sigreturn (139); ecall; unimp...
++ * ESP32-P4 v1.3 TRM ch.1.10.1, Standard Physical Memory Protection:
++ * PMP has a 128-byte minimum granule. Pad the grant to that granule so
++ * it contains only the U-mode trampoline (li a7, 139; ecall; unimp...).
+  */
+-const u32 __aligned(64) esp32p4_sigreturn_trampoline[16] = {
++const u32 __aligned(P4_PMP_GRANULE)
++esp32p4_sigreturn_trampoline[P4_PMP_GRANULE / sizeof(u32)] = {
+ 	0x08b00893U, /* addi a7, x0, 139 (__NR_rt_sigreturn) */
+ 	0x00000073U, /* ecall */
+-	0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+-	0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+-	0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U,
+-	0x00000000U, 0x00000000U,
+ };
+ 
+ /* ---- Admission & Hardware State ---- */
+@@ -87,9 +87,12 @@ struct p4_cpu_state {
+ 	u32 admitted_perm_gen;
+ 	u32 pmp_cursor;
+ 	u32 pmp_used;
+-	u32 pmp_base[P4_PMP_DYN_COUNT];
+-	u32 pmp_size[P4_PMP_DYN_COUNT];
+-	u8  pmp_valid[P4_PMP_DYN_COUNT];
++	u32 pmp_cfg_static[P4_PMP_CFG_WORDS];
++	u8 pmp_nr_slots;
++	u8 pmp_slots[P4_PMP_DYN_MAX];
++	u32 pmp_base[P4_PMP_DYN_MAX];
++	u32 pmp_size[P4_PMP_DYN_MAX];
++	u8 pmp_valid[P4_PMP_DYN_MAX];
+ 	atomic_t uaccess_depth;
+ 	atomic_t withdraw_req_seq;
+ 	atomic_t withdraw_ack_seq;
+@@ -163,6 +166,31 @@ static inline void p4_write_pmpaddr(int idx, u32 val)
+ 	}
+ }
+ 
++static u32 p4_read_pmpaddr(unsigned int slot)
++{
++#define P4_READ_PMPADDR(n) case n: return csr_read(CSR_PMPADDR0 + n)
++	switch (slot) {
++	P4_READ_PMPADDR(0);
++	P4_READ_PMPADDR(1);
++	P4_READ_PMPADDR(2);
++	P4_READ_PMPADDR(3);
++	P4_READ_PMPADDR(4);
++	P4_READ_PMPADDR(5);
++	P4_READ_PMPADDR(6);
++	P4_READ_PMPADDR(7);
++	P4_READ_PMPADDR(8);
++	P4_READ_PMPADDR(9);
++	P4_READ_PMPADDR(10);
++	P4_READ_PMPADDR(11);
++	P4_READ_PMPADDR(12);
++	P4_READ_PMPADDR(13);
++	P4_READ_PMPADDR(14);
++	P4_READ_PMPADDR(15);
++	default: return 0;
++	}
++#undef P4_READ_PMPADDR
++}
++
+ static inline u32 p4_read_pmpcfg(int word)
+ {
+ 	u32 v = 0;
+@@ -200,42 +228,72 @@ static void p4_pmp_set(int idx, u32 pmpaddr, u8 cfg)
+ 	p4_write_pmpcfg(word, cur);
+ }
+ 
+-static void p4_pmp_init_cpu(unsigned int cpu)
++static void p4_pmp_clear_dyn(unsigned int cpu)
+ {
+-	u32 tramp = (u32)(unsigned long)esp32p4_sigreturn_trampoline;
+-	int i;
+-
+-	/* Clear all PMP entries first (strict default-deny for U-mode) */
+-	p4_write_pmpcfg(0, 0);
+-	p4_write_pmpcfg(1, 0);
+-	p4_write_pmpcfg(2, 0);
+-	p4_write_pmpcfg(3, 0);
+-
+-	/* Slot 0: 64-byte read-only + exec sigreturn trampoline ONLY */
+-	p4_pmp_set(P4_PMP_SIG_SLOT, p4_pmp_napot(tramp, 64U),
+-		   P4_PMP_A_NAPOT | P4_PMP_R | P4_PMP_X);
+-
+-	for (i = 0; i < P4_PMP_DYN_COUNT; i++)
+-		p4_cpus[cpu].pmp_valid[i] = 0;
+-	p4_cpus[cpu].pmp_used = 0;
+-	p4_cpus[cpu].pmp_cursor = 0;
++	struct p4_cpu_state *state = &p4_cpus[cpu];
++	unsigned int word;
++
++	for (word = 0; word < P4_PMP_CFG_WORDS; word++)
++		p4_write_pmpcfg(word, state->pmp_cfg_static[word]);
++
++	memset(state->pmp_valid, 0, sizeof(state->pmp_valid));
++	state->pmp_used = 0;
++	state->pmp_cursor = 0;
+ 	asm volatile("fence iorw, iorw" ::: "memory");
+ }
+ 
+-static void p4_pmp_clear_dyn(unsigned int cpu)
++static void p4_pmp_init_cpu(unsigned int cpu)
+ {
+-	int i;
+-
+-	/* Preserve slot 0 (sigreturn trampoline); clear slots 1..15 */
+-	p4_write_pmpcfg(0, p4_read_pmpcfg(0) & 0x000000FFU);
+-	p4_write_pmpcfg(1, 0);
+-	p4_write_pmpcfg(2, 0);
+-	p4_write_pmpcfg(3, 0);
+-
+-	for (i = 0; i < P4_PMP_DYN_COUNT; i++)
+-		p4_cpus[cpu].pmp_valid[i] = 0;
+-	p4_cpus[cpu].pmp_used = 0;
+-	p4_cpus[cpu].pmp_cursor = 0;
++	struct p4_cpu_state *state = &p4_cpus[cpu];
++	const u8 rx = P4_PMP_A_NAPOT | P4_PMP_R | P4_PMP_X;
++	u32 tramp = (u32)(unsigned long)esp32p4_sigreturn_trampoline;
++	u32 napot = p4_pmp_napot(tramp, P4_PMP_GRANULE);
++	unsigned long available = GENMASK(P4_PMP_SLOTS - 1, 0);
++	unsigned long slot, sig_slot;
++	unsigned int word;
++
++	/*
++	 * ESP32-P4 v1.3 TRM ch.1.10.1, pmpXcfg.L and .A. The SPL owns
++	 * any locked entries. A locked TOR entry also fixes the preceding
++	 * pmpaddr, so that address cannot be used for a NAPOT grant.
++	 */
++	for (word = 0; word < P4_PMP_CFG_WORDS; word++) {
++		u32 cfg = p4_read_pmpcfg(word);
++		unsigned int index;
++
++		state->pmp_cfg_static[word] = 0;
++		for (index = 0; index < 4; index++) {
++			u8 entry = cfg >> (index * 8);
++
++			if (!(entry & P4_PMP_L))
++				continue;
++			slot = word * 4 + index;
++			__clear_bit(slot, &available);
++			if (slot && (entry & P4_PMP_A_MASK) == P4_PMP_A_TOR)
++				__clear_bit(slot - 1, &available);
++			state->pmp_cfg_static[word] |= (u32)entry << (index * 8);
++		}
++	}
++
++	/* One trampoline, plus space for user PC, SP and a refill. */
++	if (hweight_long(available) < 4)
++		panic("ESP32-P4 MMU: CPU%u has too few writable PMP entries", cpu);
++
++	p4_pmp_clear_dyn(cpu);
++	sig_slot = __ffs(available);
++	__clear_bit(sig_slot, &available);
++	p4_pmp_set(sig_slot, napot, rx);
++
++	word = sig_slot / 4;
++	state->pmp_cfg_static[word] |= (u32)rx << ((sig_slot % 4) * 8);
++	if (p4_read_pmpaddr(sig_slot) != napot ||
++	    p4_read_pmpcfg(word) != state->pmp_cfg_static[word])
++		panic("ESP32-P4 MMU: CPU%u PMP trampoline readback failed", cpu);
++
++	state->pmp_nr_slots = 0;
++	for_each_set_bit(slot, &available, P4_PMP_SLOTS)
++		state->pmp_slots[state->pmp_nr_slots++] = slot;
++
+ 	asm volatile("fence iorw, iorw" ::: "memory");
+ }
+ 
+@@ -338,13 +396,14 @@ static inline bool p4_pfn_to_psram_page(unsigned long pfn, u16 *out_page)
+  */
+ static void p4_pmp_load_ctx_locked(unsigned int cpu, struct esp32p4_mmu_ctx *ctx)
+ {
++	struct p4_cpu_state *state = &p4_cpus[cpu];
+ 	u32 s = 0, grant = 0;
+ 
+ 	p4_pmp_clear_dyn(cpu);
+ 	if (!ctx)
+ 		return;
+ 
+-	while (s < P4_MMU_USER_SLOTS && grant < P4_PMP_DYN_COUNT) {
++	while (s < P4_MMU_USER_SLOTS && grant < state->pmp_nr_slots) {
+ 		u32 base, max_run = 1U;
+ 		u8 p0;
+ 
+@@ -378,17 +437,17 @@ static void p4_pmp_load_ctx_locked(unsigned int cpu, struct esp32p4_mmu_ctx *ctx
+ 			max_run *= 2U;
+ 		}
+ 
+-		p4_pmp_set(P4_PMP_DYN_START + (int)grant,
++		p4_pmp_set(state->pmp_slots[grant],
+ 			   p4_pmp_napot(base, max_run << PAGE_SHIFT),
+ 			   P4_PMP_A_NAPOT | p0);
+-		p4_cpus[cpu].pmp_base[grant] = base;
+-		p4_cpus[cpu].pmp_size[grant] = max_run << PAGE_SHIFT;
+-		p4_cpus[cpu].pmp_valid[grant] = 1;
++		state->pmp_base[grant] = base;
++		state->pmp_size[grant] = max_run << PAGE_SHIFT;
++		state->pmp_valid[grant] = 1;
+ 		grant++;
+ 		s += max_run;
+ 	}
+-	p4_cpus[cpu].pmp_used = grant;
+-	p4_cpus[cpu].pmp_cursor = 0;
++	state->pmp_used = grant;
++	state->pmp_cursor = 0;
+ 	atomic_inc(&st_pmp_loads);
+ 	asm volatile("fence iorw, iorw" ::: "memory");
+ }
+@@ -396,6 +455,7 @@ static void p4_pmp_load_ctx_locked(unsigned int cpu, struct esp32p4_mmu_ctx *ctx
+ static bool p4_pmp_install_single_locked(unsigned int cpu, u32 uslot, u8 perms,
+ 					 unsigned long keep_pc, unsigned long keep_sp)
+ {
++	struct p4_cpu_state *state = &p4_cpus[cpu];
+ 	u32 base = P4_MMU_USER_START + (uslot << PAGE_SHIFT);
+ 	u32 victim, i, tries;
+ 
+@@ -403,30 +463,30 @@ static bool p4_pmp_install_single_locked(unsigned int cpu, u32 uslot, u8 perms,
+ 		return false;
+ 
+ 	/* Check if already covered by an existing grant */
+-	for (i = 0; i < P4_PMP_DYN_COUNT; i++) {
+-		if (p4_cpus[cpu].pmp_valid[i] &&
+-		    base >= p4_cpus[cpu].pmp_base[i] &&
+-		    base < p4_cpus[cpu].pmp_base[i] + p4_cpus[cpu].pmp_size[i]) {
++	for (i = 0; i < state->pmp_nr_slots; i++) {
++		if (state->pmp_valid[i] &&
++		    base >= state->pmp_base[i] &&
++		    base < state->pmp_base[i] + state->pmp_size[i]) {
+ 			/* Replace in place (narrows coalesced grant to this page if perms changed) */
+-			p4_pmp_set(P4_PMP_DYN_START + (int)i,
++			p4_pmp_set(state->pmp_slots[i],
+ 				   p4_pmp_napot(base, PAGE_SIZE),
+ 				   P4_PMP_A_NAPOT | perms);
+-			p4_cpus[cpu].pmp_base[i] = base;
+-			p4_cpus[cpu].pmp_size[i] = PAGE_SIZE;
++			state->pmp_base[i] = base;
++			state->pmp_size[i] = PAGE_SIZE;
+ 			asm volatile("fence iorw, iorw" ::: "memory");
+ 			return true;
+ 		}
+ 	}
+ 
+-	if (p4_cpus[cpu].pmp_used < P4_PMP_DYN_COUNT) {
+-		victim = p4_cpus[cpu].pmp_used++;
++	if (state->pmp_used < state->pmp_nr_slots) {
++		victim = state->pmp_used++;
+ 	} else {
+-		victim = p4_cpus[cpu].pmp_cursor % P4_PMP_DYN_COUNT;
++		victim = state->pmp_cursor % state->pmp_nr_slots;
+ 		/* Avoid evicting the faulting instruction's text or stack page */
+-		for (tries = 0; tries < P4_PMP_DYN_COUNT; tries++) {
+-			u32 cand = (victim + tries) % P4_PMP_DYN_COUNT;
+-			u32 cb = p4_cpus[cpu].pmp_base[cand];
+-			u32 ce = cb + p4_cpus[cpu].pmp_size[cand];
++		for (tries = 0; tries < state->pmp_nr_slots; tries++) {
++			u32 cand = (victim + tries) % state->pmp_nr_slots;
++			u32 cb = state->pmp_base[cand];
++			u32 ce = cb + state->pmp_size[cand];
+ 			bool pin_pc = keep_pc >= cb && keep_pc < ce;
+ 			bool pin_sp = keep_sp >= cb && keep_sp < ce;
+ 
+@@ -435,15 +495,15 @@ static bool p4_pmp_install_single_locked(unsigned int cpu, u32 uslot, u8 perms,
+ 				break;
+ 			}
+ 		}
+-		p4_cpus[cpu].pmp_cursor = (victim + 1U) % P4_PMP_DYN_COUNT;
++		state->pmp_cursor = (victim + 1U) % state->pmp_nr_slots;
+ 	}
+ 
+-	p4_pmp_set(P4_PMP_DYN_START + (int)victim,
++	p4_pmp_set(state->pmp_slots[victim],
+ 		   p4_pmp_napot(base, PAGE_SIZE),
+ 		   P4_PMP_A_NAPOT | perms);
+-	p4_cpus[cpu].pmp_base[victim] = base;
+-	p4_cpus[cpu].pmp_size[victim] = PAGE_SIZE;
+-	p4_cpus[cpu].pmp_valid[victim] = 1;
++	state->pmp_base[victim] = base;
++	state->pmp_size[victim] = PAGE_SIZE;
++	state->pmp_valid[victim] = 1;
+ 	atomic_inc(&st_pmp_refills);
+ 	asm volatile("fence iorw, iorw" ::: "memory");
+ 	return true;

@@ -1,0 +1,25 @@
+From bd565880ab5c37adf7f6e4b759fa7db8547c82d9 Mon Sep 17 00:00:00 2001
+From: GrieferPig <grieferpig@163.com>
+Date: Sat, 28 Nov 2026 23:48:27 -0800
+Subject: [PATCH] riscv: esp32p4: sort the XIP exception table at link time
+
+ESP32-P4 v1.3 TRM ch.7.3.3.1 maps 0x40000000 to external flash via the cache. The built-in exception table resides in this read-only region. Reuse the existing link-time sorter for ESP32P4_MMU so boot never writes the table in place.
+
+JTAG observed swap_ex writing the flash table in the previous image. In the fixed 32 MiB image, main_extable_sort_needed is zero and the same store at 0x491dc400 leaves the cached XIP, PSRAM and HP ROM reads intact. COM10 reaches the /sbin/init handoff; the subsequent user-mode SIGILL is independently reproducible.
+---
+ arch/riscv/Kconfig.socs | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/arch/riscv/Kconfig.socs b/arch/riscv/Kconfig.socs
+index c82dba435a58..b374f5fefb0e 100644
+--- a/arch/riscv/Kconfig.socs
++++ b/arch/riscv/Kconfig.socs
+@@ -137,6 +137,8 @@ config ESP32P4_SHARED_MMU_PMP
+ config ESP32P4_MMU
+ 	def_bool y
+ 	depends on SOC_ESP32P4 && RISCV_M_MODE && MMU && ESP32P4_SHARED_MMU_PMP
++	# The exception table resides in read-only XIP flash.
++	select BUILDTIME_TABLE_SORT
+ 	select HAVE_PAGE_SIZE_64KB
+ 	help
+ 	  Enables experimental per-hart PMP isolation and optional 64 KiB shared
