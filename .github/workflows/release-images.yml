@@ -53,15 +53,23 @@ jobs:
       - name: Build S31 full-flash images
         run: make TARGET=esp32s31 JOBS="$BR2_JLEVEL" image
 
-      - name: Build P4 full-flash images
-        run: make TARGET=esp32p4 JOBS="$BR2_JLEVEL" image
-
-      - name: Stage full-flash images
+      - name: Stage S31 images
         run: |
           mkdir -p "$RUNNER_TEMP/full-flash-images"
           install -m 0644 \
             out-buildroot-esp32s31/images/s31-{generic,coreboard}_full_flash.bin \
             out-buildroot-esp32s31-korvo/images/s31-korvo_full_flash.bin \
+            "$RUNNER_TEMP/full-flash-images/"
+
+      - name: Build P4 full-flash images
+        run: |
+          # The P4 build needs space for its own GCC and Linux trees.
+          rm -rf -- out-buildroot-esp32s31/build out-buildroot-esp32s31-korvo/build
+          make TARGET=esp32p4 JOBS="$BR2_JLEVEL" image
+
+      - name: Stage P4 images
+        run: |
+          install -m 0644 \
             out-buildroot-esp32p4/images/p4-{generic,waveshare-wifi6-dev-kit}_full_flash.bin \
             "$RUNNER_TEMP/full-flash-images/"
 

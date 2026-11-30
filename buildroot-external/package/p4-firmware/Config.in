@@ -1,4 +1,21 @@
 config BR2_PACKAGE_P4_FIRMWARE
 	bool "ESP32-P4 released boot firmware"
+	depends on BR2_riscv && BR2_RISCV_32
+	select BR2_PACKAGE_HOST_PYTHON3
 	help
 	  Install the released SPL and U-Boot used by the P4 FIT image.
+
+if BR2_PACKAGE_P4_FIRMWARE
+
+config BR2_PACKAGE_P4_FIRMWARE_ARCHIVE
+	string "Firmware input archive URL (file:// is supported)"
+	help
+	  Deterministic .tar published by esp32-s31-linux-firmware.
+
+config BR2_PACKAGE_P4_FIRMWARE_SHA256
+	string "Trusted SHA256 of firmware input archive"
+	help
+	  Obtain independently from the producer. Buildroot verifies this
+	  digest at download before standard archive extraction.
+
+endif
