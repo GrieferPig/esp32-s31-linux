@@ -6,7 +6,6 @@ OUT_ROOT ?= $(ROOT)/out-buildroot-$(TARGET)
 OUTPUT := $(abspath $(OUT_ROOT))
 BR2_DL_DIR ?= $(ROOT)/cache/downloads/buildroot
 JOBS ?= $(shell nproc)
-export P4_CROSS_COMPILE ?= riscv32-esp-elf-
 BUILDROOT_SOURCE := $(ROOT)/buildroot
 
 ifeq ($(TARGET),esp32s31)

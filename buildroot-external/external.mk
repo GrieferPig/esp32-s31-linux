@@ -2,9 +2,6 @@ include $(sort $(wildcard $(BR2_EXTERNAL_ESP32_S31_PATH)/toolchain/*/*.mk))
 include $(sort $(wildcard $(BR2_EXTERNAL_ESP32_S31_PATH)/package/*/*.mk))
 
 ifeq ($(BR2_PACKAGE_P4_FIRMWARE),y)
-# The P4 kernel uses the ESP compiler.
-P4_CROSS_COMPILE ?= riscv32-esp-elf-
-LINUX_MAKE_FLAGS += CROSS_COMPILE="$(P4_CROSS_COMPILE)"
 LINUX_MAKE_FLAGS += INSTALL_MOD_STRIP=1
 # Kbuild adds this include path for O= builds. Use the driver's existing
 # kernel stdint shim when Buildroot builds inside the Linux source tree.
