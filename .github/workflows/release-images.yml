@@ -9,12 +9,23 @@ permissions:
   contents: read
 
 jobs:
-  build-and-release:
+  build:
     if: github.event_name == 'workflow_dispatch' || github.ref != 'refs/heads/main' || startsWith(github.event.head_commit.message, 'release:')
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    permissions:
-      contents: write
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: esp32s31
+            make_target: rootfs
+            images: out-buildroot-esp32s31/images/s31-generic_full_flash.bin out-buildroot-esp32s31/images/s31-coreboard_full_flash.bin
+          - target: esp32s31-korvo
+            make_target: image
+            images: out-buildroot-esp32s31-korvo/images/s31-korvo_full_flash.bin
+          - target: esp32p4
+            make_target: image
+            images: out-buildroot-esp32p4/images/p4-generic_full_flash.bin out-buildroot-esp32p4/images/p4-waveshare-wifi6-dev-kit_full_flash.bin
     env:
       BR2_JLEVEL: '4'
 
@@ -27,6 +38,15 @@ jobs:
       - name: Check out Buildroot
         run: git submodule update --init --depth 1 buildroot
 
+      - name: Cache Buildroot downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: cache/downloads/buildroot
+          key: br-dl-${{ matrix.target }}-${{ hashFiles('buildroot-external/configs/**', 'buildroot-external/toolchain/**', 'buildroot-external/package/**') }}
+          restore-keys: |
+            br-dl-${{ matrix.target }}-
+            br-dl-
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -36,6 +56,7 @@ jobs:
             rsync squashfs-tools swig u-boot-tools unzip wget xz-utils
 
       - name: Install the pinned ESP RISC-V toolchain
+        if: matrix.target == 'esp32p4'
         env:
           ESP_IDF_REF: "08e0d30a74ad0bfd5a34933142b80f45619ee410"
           ESP_ELF_RELEASE: "esp-16.1.0_20260609"
@@ -50,28 +71,45 @@ jobs:
           tar -xf "$archive" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/riscv32-esp-elf/bin" >> "$GITHUB_PATH"
 
-      - name: Build S31 full-flash images
-        run: make TARGET=esp32s31 JOBS="$BR2_JLEVEL" image
+      - name: Build ${{ matrix.target }} full-flash images
+        run: make TARGET="${{ matrix.target }}" JOBS="$BR2_JLEVEL" "${{ matrix.make_target }}"
 
-      - name: Stage S31 images
+      - name: Stage ${{ matrix.target }} images
+        env:
+          IMAGE_LIST: ${{ matrix.images }}
         run: |
-          mkdir -p "$RUNNER_TEMP/full-flash-images"
-          install -m 0644 \
-            out-buildroot-esp32s31/images/s31-{generic,coreboard}_full_flash.bin \
-            out-buildroot-esp32s31-korvo/images/s31-korvo_full_flash.bin \
-            "$RUNNER_TEMP/full-flash-images/"
+          mkdir -p "$RUNNER_TEMP/target-images"
+          for img in $IMAGE_LIST; do
+            install -m 0644 "$img" "$RUNNER_TEMP/target-images/"
+          done
 
-      - name: Build P4 full-flash images
-        run: |
-          # The P4 build needs space for its own GCC and Linux trees.
-          rm -rf -- out-buildroot-esp32s31/build out-buildroot-esp32s31-korvo/build
-          make TARGET=esp32p4 JOBS="$BR2_JLEVEL" image
+      - name: Upload ${{ matrix.target }} images
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: images-${{ matrix.target }}-${{ github.sha }}
+          path: ${{ runner.temp }}/target-images/
+          if-no-files-found: error
+          retention-days: 1
 
-      - name: Stage P4 images
-        run: |
-          install -m 0644 \
-            out-buildroot-esp32p4/images/p4-{generic,waveshare-wifi6-dev-kit}_full_flash.bin \
-            "$RUNNER_TEMP/full-flash-images/"
+  publish:
+    needs: [build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out source
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Download built target images
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: images-*-${{ github.sha }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/full-flash-images
 
       - name: Upload full-flash images
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
