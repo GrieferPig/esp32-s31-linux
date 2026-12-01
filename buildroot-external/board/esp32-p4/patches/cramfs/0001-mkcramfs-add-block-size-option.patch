@@ -1,0 +1,45 @@
+--- a/mkcramfs.c
++++ b/mkcramfs.c
+@@ -175,6 +175,7 @@
+ 	fprintf(stream, "usage: %s [-h] [-e edition] [-i file] [-n name] [-D file] dirname outfile\n"
+ 		" -h         print this help\n"
+ 		" -E         make all warnings errors (non-zero exit status)\n"
++		" -b size    use the specified block size (power of 2, 4096..65536)\n"
+ 		" -e edition set edition number (part of fsid)\n"
+ 		" -i file    insert a file image into the filesystem (requires >= 2.4.0)\n"
+ 		" -n name    set name of cramfs filesystem\n"
+@@ -519,7 +520,7 @@
+ 
+ 			/* block pointers & data expansion allowance + data */
+ 			if (entry->size)
+-				*fslen_ub += (4+26)*blocks + entry->size + 3;
++				*fslen_ub += (4 + 26 + blksize / 64) * blocks + entry->size + 3 + (opt_xip_mmu ? blksize : 0);
+ 		}
+ 
+ 		/* Link it into the list */
+@@ -1391,13 +1392,24 @@
+ 		progname = argv[0];
+ 
+ 	/* command line options */
+-	while ((c = getopt(argc, argv, "hEe:i:n:psvxXzD:qBL")) != EOF) {
++	while ((c = getopt(argc, argv, "hEb:e:i:n:psvxXzD:qBL")) != EOF) {
+ 		switch (c) {
+ 		case 'h':
+ 			usage(MKFS_OK);
+ 		case 'E':
+ 			opt_errors = 1;
+ 			break;
++		case 'b':
++		{
++			unsigned long val;
++			errno = 0;
++			val = strtoul(optarg, &ep, 0);
++			if (errno || optarg[0] == '\0' || *ep != '\0' ||
++			    val < 4096 || val > 65536 || (val & (val - 1)) != 0)
++				usage(MKFS_USAGE);
++			blksize = val;
++			break;
++		}
+ 		case 'e':
+ 			errno = 0;
+ 			opt_edition = strtoul(optarg, &ep, 10);

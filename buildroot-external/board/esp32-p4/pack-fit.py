@@ -41,17 +41,25 @@ if not (
 addr, n = struct.unpack_from("<II", spl, 24)
 if addr != 0x4FF2B000 or not 0 < n < 0xB000 or n > len(spl) - 33:
     p.error("SPL segment lies outside its reserved SRAM or ESP image")
-rootfs_off = 0xC00000
-persist_off = 0xF00000
+rootfs_off = 0xB10000
+persist_off = 0xE80000
+max_rootfs = persist_off - rootfs_off
 rootfs = a.rootfs.read_bytes()
-if (
-    len(rootfs) < 96
-    or len(rootfs) > persist_off - rootfs_off
-    or rootfs[:4] != b"hsqs"
-):
-    p.error("expected a SquashFS image fitting the 3 MiB rootfs slot")
-if not 96 <= struct.unpack_from("<Q", rootfs, 40)[0] <= len(rootfs):
-    p.error("invalid SquashFS bytes-used field")
+magic = rootfs[:4]
+if len(rootfs) < 96 or len(rootfs) > max_rootfs:
+    p.error(
+        f"expected rootfs image fitting the {max_rootfs} byte rootfs slot (got {len(rootfs)})"
+    )
+if magic == b"hsqs":
+    if not 96 <= struct.unpack_from("<Q", rootfs, 40)[0] <= len(rootfs):
+        p.error("invalid SquashFS bytes-used field")
+elif magic == b"\x45\x3d\xcd\x28":
+    if not 96 <= struct.unpack_from("<I", rootfs, 4)[0] <= len(rootfs):
+        p.error("invalid CramFS size field")
+else:
+    p.error(
+        f"expected a SquashFS or CramFS image fitting the {max_rootfs} byte rootfs slot"
+    )
 with tempfile.TemporaryDirectory(dir=out) as td:
     t = Path(td)
     nodes = []
