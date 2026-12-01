@@ -18,13 +18,8 @@ jobs:
       matrix:
         include:
           - target: esp32s31
-            make_target: rootfs
-            images: out-buildroot-esp32s31/images/s31-generic_full_flash.bin out-buildroot-esp32s31/images/s31-coreboard_full_flash.bin
-          - target: esp32s31-korvo
-            make_target: image
-            images: out-buildroot-esp32s31-korvo/images/s31-korvo_full_flash.bin
+            images: out-buildroot-esp32s31/images/s31-generic_full_flash.bin out-buildroot-esp32s31/images/s31-coreboard_full_flash.bin out-buildroot-esp32s31/images/s31-korvo_full_flash.bin
           - target: esp32p4
-            make_target: image
             images: out-buildroot-esp32p4/images/p4-generic_full_flash.bin out-buildroot-esp32p4/images/p4-waveshare-wifi6-dev-kit_full_flash.bin
     env:
       BR2_JLEVEL: '4'
@@ -56,7 +51,7 @@ jobs:
             rsync squashfs-tools swig u-boot-tools unzip wget xz-utils
 
       - name: Build ${{ matrix.target }} full-flash images
-        run: make TARGET="${{ matrix.target }}" JOBS="$BR2_JLEVEL" "${{ matrix.make_target }}"
+        run: make TARGET="${{ matrix.target }}" JOBS="$BR2_JLEVEL" image
 
       - name: Stage ${{ matrix.target }} images
         env:
