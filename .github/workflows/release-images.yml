@@ -9,12 +9,18 @@ permissions:
   contents: read
 
 jobs:
-  build-and-release:
+  build:
     if: github.event_name == 'workflow_dispatch' || github.ref != 'refs/heads/main' || startsWith(github.event.head_commit.message, 'release:')
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    permissions:
-      contents: write
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: esp32s31
+            images: out-buildroot-esp32s31/images/s31-generic_full_flash.bin out-buildroot-esp32s31/images/s31-coreboard_full_flash.bin out-buildroot-esp32s31/images/s31-korvo_full_flash.bin
+          - target: esp32p4
+            images: out-buildroot-esp32p4/images/p4-generic_full_flash.bin out-buildroot-esp32p4/images/p4-waveshare-wifi6-dev-kit_full_flash.bin
     env:
       BR2_JLEVEL: '4'
 
@@ -27,6 +33,15 @@ jobs:
       - name: Check out Buildroot
         run: git submodule update --init --depth 1 buildroot
 
+      - name: Cache Buildroot downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: cache/downloads/buildroot
+          key: br-dl-${{ matrix.target }}-${{ hashFiles('buildroot-external/configs/**', 'buildroot-external/toolchain/**', 'buildroot-external/package/**') }}
+          restore-keys: |
+            br-dl-${{ matrix.target }}-
+            br-dl-
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -35,48 +50,45 @@ jobs:
             git gperf jq libelf-dev libncurses-dev libssl-dev patch perl pkg-config python3 \
             rsync squashfs-tools swig u-boot-tools unzip wget xz-utils
 
-      - name: Install the pinned ESP RISC-V toolchain
+      - name: Build ${{ matrix.target }} full-flash images
+        run: make TARGET="${{ matrix.target }}" JOBS="$BR2_JLEVEL" image
+
+      - name: Stage ${{ matrix.target }} images
         env:
-          ESP_IDF_REF: "08e0d30a74ad0bfd5a34933142b80f45619ee410"
-          ESP_ELF_RELEASE: "esp-16.1.0_20260609"
+          IMAGE_LIST: ${{ matrix.images }}
         run: |
-          metadata=$(curl -fsSL "https://raw.githubusercontent.com/espressif/esp-idf/$ESP_IDF_REF/tools/tools.json")
-          compiler=$(jq -er --arg version "$ESP_ELF_RELEASE" '
-            .tools[] | select(.name == "riscv32-esp-elf") |
-            .versions[] | select(.name == $version) | .["linux-amd64"]' <<< "$metadata")
-          archive="$RUNNER_TEMP/riscv32-esp-elf.tar.xz"
-          curl -fsSL "$(jq -er '.url' <<< "$compiler")" -o "$archive"
-          printf '%s  %s\n' "$(jq -er '.sha256' <<< "$compiler")" "$archive" | sha256sum --check -
-          tar -xf "$archive" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/riscv32-esp-elf/bin" >> "$GITHUB_PATH"
-
-      - name: Build S31 full-flash images
-        run: make TARGET=esp32s31 JOBS="$BR2_JLEVEL" image
-
-      - name: Build P4 NOMMU full-flash images
-        run: make TARGET=esp32p4 JOBS="$BR2_JLEVEL" image
-
-      - name: Stage S31 and P4 NOMMU images
-        run: |
-          mkdir -p "$RUNNER_TEMP/full-flash-images"
-          install -m 0644 \
-            out-buildroot-esp32s31/images/s31-{generic,coreboard}_full_flash.bin \
-            out-buildroot-esp32s31-korvo/images/s31-korvo_full_flash.bin \
-            out-buildroot-esp32p4/images/p4-{generic,waveshare-wifi6-dev-kit}_full_flash.bin \
-            "$RUNNER_TEMP/full-flash-images/"
-
-      - name: Build P4 native MMU full-flash images
-        run: |
-          # The native MMU build needs space for its own GCC and Linux trees.
-          rm -rf -- out-buildroot-esp32s31/build out-buildroot-esp32s31-korvo/build out-buildroot-esp32p4/build
-          make TARGET=esp32p4-mmu JOBS="$BR2_JLEVEL" image
-
-      - name: Stage P4 native MMU images
-        run: |
-          for board in generic waveshare-wifi6-dev-kit; do
-            install -m 0644 "out-buildroot-esp32p4-mmu/images/p4-${board}_full_flash.bin" \
-              "$RUNNER_TEMP/full-flash-images/p4-${board}-mmu_full_flash.bin"
+          mkdir -p "$RUNNER_TEMP/target-images"
+          for img in $IMAGE_LIST; do
+            install -m 0644 "$img" "$RUNNER_TEMP/target-images/"
           done
+
+      - name: Upload ${{ matrix.target }} images
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: images-${{ matrix.target }}-${{ github.sha }}
+          path: ${{ runner.temp }}/target-images/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out source
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Download built target images
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: images-*-${{ github.sha }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/full-flash-images
 
       - name: Upload full-flash images
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
