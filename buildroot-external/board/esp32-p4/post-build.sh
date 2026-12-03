@@ -4,8 +4,13 @@ set -eu
 
 target_dir="$1"
 
-# Keep association and address assignment manual during bring-up.
-rm -f "${target_dir}/etc/init.d/S40network"
+# Ensure interfaces.d exists so post-fakeroot links it into /persist.
+mkdir -p "${target_dir}/etc/network/interfaces.d"
+
+uart_getty='ttyS0::respawn:/sbin/getty -L ttyS0 115200 vt100'
+if [ -f "${target_dir}/etc/inittab" ] && ! grep -qxF "$uart_getty" "${target_dir}/etc/inittab"; then
+	printf '%s\n' "$uart_getty" >> "${target_dir}/etc/inittab"
+fi
 
 # The read-only root filesystem has no persistent seed file.
 rm -f "${target_dir}/etc/init.d/S01seedrng"
