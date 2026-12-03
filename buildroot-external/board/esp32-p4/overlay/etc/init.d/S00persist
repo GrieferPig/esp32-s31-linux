@@ -1,0 +1,92 @@
+#!/bin/sh
+set -eu
+
+store=/persist
+factory=/usr/lib/p4-persist
+
+absent()
+{
+	[ ! -e "$1" ] && [ ! -L "$1" ]
+}
+
+install_path()
+{
+	local source="$1" destination="$2" staging
+	absent "$source" && return 0
+	absent "$destination" || return 0
+	mkdir -p "${destination%/*}"
+	staging=$(mktemp -d "${destination%/*}/.p4-migrate.XXXXXX")
+	cp -a "$source" "$staging/item" || { rm -rf "$staging"; return 1; }
+	if mv "$staging/item" "$destination"; then
+		rmdir "$staging"
+	else
+		rm -rf "$staging"
+		return 1
+	fi
+}
+
+migrate()
+{
+	local action path source destination zone
+
+	while read -r action path; do
+		case "$action" in link|copy) ;; *) continue ;; esac
+		source="$factory/defaults$path"
+		destination="$store$path"
+		if [ "$path" = /etc/localtime ] && [ -L "$source" ] && absent "$destination"; then
+			zone=$(readlink "$source")
+			zone="${zone#../usr/share/zoneinfo/}"
+			zone="${zone#/usr/share/zoneinfo/}"
+			mkdir -p "$store/etc"
+			case "$zone" in
+			''|/*|*..*) zone=Etc/UTC ;;
+			esac
+			[ -f "/usr/share/zoneinfo/$zone" ] || zone=Etc/UTC
+			ln -s "/usr/share/zoneinfo/$zone" "$destination"
+		else
+			install_path "$source" "$destination"
+		fi
+	done < "$factory/paths"
+
+	mkdir -p "$store/etc/esp32-conf"
+	chmod 0700 "$store/etc/esp32-conf"
+	if absent "$store/etc/fstab.extra"; then
+		: > "$store/etc/fstab.extra"
+	fi
+	sync
+	: > "$store/.p4-layout-v1"
+	sync
+	echo 'P4 persist: initialized persistent layout'
+}
+
+start()
+{
+	if ! mountpoint -q "$store"; then
+		echo 'P4 persist: JFFS2 partition is not mounted' >&2
+		return 1
+	fi
+	[ -f "$store/.p4-layout-v1" ] || migrate
+	if [ -s "$store/etc/fstab.extra" ]; then
+		mount -a -T "$store/etc/fstab.extra"
+	fi
+	if [ -r "$store/etc/hostname" ]; then
+		hostname -F "$store/etc/hostname"
+	fi
+	if [ -r "$store/etc/resolv.static" ]; then
+		cp "$store/etc/resolv.static" /run/resolv.conf
+	fi
+	if [ -b /dev/zram0 ]; then
+		if [ "$(cat /sys/block/zram0/disksize)" = 0 ]; then
+			echo 8M > /sys/block/zram0/disksize
+			mkswap /dev/zram0 >/dev/null
+		fi
+		swapon /dev/zram0
+	fi
+	echo 'P4 persist: configuration ready'
+}
+
+case "${1:-}" in
+	start) start ;;
+	stop) ;;
+	*) echo "Usage: $0 {start|stop}" >&2; exit 2 ;;
+esac

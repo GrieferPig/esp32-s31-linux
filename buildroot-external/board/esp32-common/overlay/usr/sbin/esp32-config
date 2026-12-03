@@ -1,76 +1,137 @@
 #!/bin/sh
-# Edit native configuration files; run services only through explicit actions.
+# raspi-config-style configuration tool for ESP32-S31 and ESP32-P4.
+set -u
+
 libdir="${ESP32_CONFIG_LIB_DIR:-/usr/lib/esp32-config}"
 . "$libdir/common.sh"
+soc_init
 . "$libdir/device-tree.sh"
-CONFIG_ROOT="${ESP32_CONFIG_ROOT:-}"
-soc=s31
-compatible="$CONFIG_ROOT/sys/firmware/devicetree/base/compatible"
-if [ -r "$compatible" ] && tr '\000' '\n' <"$compatible" | grep -qx 'espressif,esp32p4'; then
-	soc=p4
-else
-	set -u
+. "$libdir/system.sh"
+. "$libdir/localisation.sh"
+. "$libdir/storage.sh"
+. "$libdir/advanced.sh"
+if [ "$SOC" = s31 ]; then
 	. "$libdir/interfaces.sh"
 	. "$libdir/usb.sh"
+elif [ "$SOC" = p4 ]; then
+	. "$libdir/p4-overlays.sh"
 fi
 
-setting()
+interface_options_menu()
 {
-	CONFIG_MODE=0644
-	case "$1" in
-		hostname) CONFIG_FILE=/persist/etc/hostname ;;
-		network) CONFIG_FILE=/etc/network/interfaces.d/wlan0 ;;
-		wifi) CONFIG_FILE=/persist/etc/wpa_supplicant.conf; CONFIG_MODE=0600 ;;
-		dns) CONFIG_FILE=/persist/etc/resolv.static ;;
-		fstab) CONFIG_FILE=/persist/etc/fstab.extra ;;
-		ntp) CONFIG_FILE=/etc/ntp.conf ;;
-		ntp-service) CONFIG_FILE=/etc/default/ntpd ;;
-		startup) CONFIG_FILE=/usr/local/bin/startup-program; CONFIG_MODE=0755 ;;
-		startup-service) CONFIG_FILE=/etc/default/userapp ;;
-		radio-options) CONFIG_FILE=/etc/modprobe.d/esp32s31-radio.conf ;;
-		usb-network) CONFIG_FILE=/etc/network/interfaces.d/usb ;;
-		usb-settings) CONFIG_FILE=/etc/default/s31-usb ;;
-		*) die 'Unknown setting. Use help for the file names.' ;;
-	esac
-	CONFIG_FILE="$CONFIG_ROOT$CONFIG_FILE"
-}
-
-edit_setting()
-{
-	local key="$1" draft
-	setting "$key"
-	draft="$(mktemp "$RUN_DIR/edit.XXXXXX")" || return 1
-	[ ! -r "$CONFIG_FILE" ] || cat "$CONFIG_FILE" >"$draft"
-	if ui_dialog --stdout --title "$CONFIG_FILE" --ok-label Save --cancel-label Back \
-		--editbox "$draft" 22 78 >"${draft}.saved"; then
-		if save_file "$CONFIG_FILE" "$CONFIG_MODE" "${draft}.saved"; then
-			UI_NOTICE='Saved. Use an explicit action or reboot to apply startup settings.'
-		else ui_error 'The file could not be saved.'; fi
-	fi
-	rm -f "$draft" "${draft}.saved"
-}
-
-set_timezone()
-{
-	local zone="$1" zones="${ESP32_CONFIG_ZONEINFO_DIR:-/usr/share/zoneinfo}"
-	case "$zone" in ''|/*|*..*|*[!A-Za-z0-9_+/-]*) die 'Invalid timezone name.' ;; esac
-	[ -f "$zones/$zone" ] || die 'That timezone is not installed.'
-	ln -sfn "$zones/$zone" "$CONFIG_ROOT/persist/etc/localtime" && \
-		write_lines "$CONFIG_ROOT/persist/etc/timezone" 0644 "$zone"
-}
-
-choose_timezone()
-{
-	local zone relative zones="${ESP32_CONFIG_ZONEINFO_DIR:-/usr/share/zoneinfo}"
-	set --
-	for zone in $(find "$zones" -type f | sort); do
-		relative="${zone#"$zones/"}"
-		set -- "$@" "$relative" "$relative"
+	local choice profiles name label status query_status current persisted nl
+	nl="$(printf '\n.')"; nl="${nl%.}"
+	while :; do
+		set --
+		cap_esp32_dt && set -- "$@" I1 'Device Tree      Inspect nodes & stage DTB properties'
+		if [ "$SOC" = p4 ] && cap_esp32_overlay; then
+			profiles="$(mktemp "$RUN_DIR/p4-overlays.XXXXXX")" || return 1
+			esp32-overlay list >"$profiles" 2>/dev/null || :
+			current="$(esp32-overlay status 2>/dev/null)"; query_status=$?
+			persisted="$(printf '%s\n' "$current" | sed -n 's/^persisted: \([^ ]*\).*/\1/p')"
+			current="$(printf '%s\n' "$current" | sed -n 's/^active: \([^ ]*\).*/\1/p')"
+			while IFS= read -r name; do
+				[ -n "$name" ] || continue
+				p4_overlay_set_label "$name"
+				status=Disabled
+				if [ "$query_status" -ne 0 ]; then
+					status=Unavailable
+				else
+					case "${nl}${current}${nl}" in
+						*"${nl}${name}${nl}"*) status=Enabled ;;
+						*)
+							case "${nl}${persisted}${nl}" in
+								*"${nl}${name}${nl}"*) status='Saved for boot' ;;
+							esac ;;
+					esac
+				fi
+				set -- "$@" "ov:$name" "$P4_OV_LABEL ($status)"
+			done <"$profiles"
+			rm -f "$profiles"
+		elif [ "$SOC" = s31 ]; then
+			cap_usb_gadget && set -- "$@" I2 'USB              Configure OTG role (host, serial or network)'
+			if cap_s31_overlay; then
+				profiles="$(mktemp "$RUN_DIR/interfaces.XXXXXX")" || return 1
+				s31-overlay list >"$profiles" 2>/dev/null || :
+				current="$(s31-overlay status 2>/dev/null)"; query_status=$?
+				current="$(printf '%s\n' "$current" | sed -n 's/^active: \([^ ]*\).*/\1/p')"
+				while IFS= read -r name; do
+					interface_available "$name" || continue
+					label="$(interface_label "$name")"; status=Disabled
+					if [ "$query_status" -ne 0 ]; then status=Unavailable
+					elif printf '%s\n' "$current" | grep -qx "$name"; then status=Enabled; fi
+					set -- "$@" "ov:$name" "$label ($status)"
+				done <"$profiles"
+				rm -f "$profiles"
+			fi
+		fi
+		[ "$#" -gt 0 ] || { ui_msg 'Interface Options' 'No configurable interfaces detected.'; return 0; }
+		choice="$(ui_menu 'Interface Options' "Enable/disable interfaces and device tree:${UI_NOTICE:+\n$UI_NOTICE}" Back "$@")" || return 0
+		UI_NOTICE=''
+		case "$choice" in
+			I1) dt_dialog_menu ;;
+			I2) usb_menu ;;
+			ov:*)
+				if [ "$SOC" = p4 ]; then
+					p4_overlay_edit "${choice#ov:}"
+				else
+					interface_edit "${choice#ov:}"
+				fi ;;
+		esac
 	done
-	[ "$#" -gt 0 ] || { ui_error 'No timezones are installed.'; return 1; }
-	zone="$(ui_dialog --stdout --title Timezone --cancel-label Back --menu \
-		'Choose the target of /etc/localtime.' 20 74 12 "$@")" || return 0
-	set_timezone "$zone" && UI_NOTICE='Timezone saved.'
+}
+
+main_menu()
+{
+	local choice
+	while :; do
+		set -- \
+			1 'System Options        Wireless LAN, network, password, hostname, startup' \
+			2 'Interface Options     Device tree, overlays and hardware interfaces' \
+			3 'Localisation Options  Timezone and NTP clock sync' \
+			4 'Performance & Storage ZRAM swap and extra persistent mounts' \
+			5 'Advanced Options      System status, discard staged DT and reboot' \
+			6 'About esp32-config    Board, kernel and configuration summary'
+		choice="$(ui_menu "$BACKTITLE" "Board: $BOARD_MODEL${UI_NOTICE:+\n$UI_NOTICE}" Finish "$@")" || break
+		UI_NOTICE=''
+		case "$choice" in
+			1) system_menu ;;
+			2) interface_options_menu ;;
+			3) localisation_menu ;;
+			4) storage_menu ;;
+			5) advanced_menu ;;
+			6) about_menu ;;
+		esac
+	done
+	if [ "$ASK_TO_REBOOT" -eq 1 ]; then
+		if ui_yesno 'Reboot' 'Would you like to reboot now?'; then
+			ui_dialog --clear
+			sync
+			reboot
+			exit 0
+		fi
+	fi
+	ui_dialog --clear
+}
+
+overlay_cli()
+{
+	if [ "$SOC" = s31 ]; then
+		s31-overlay "$@"
+		return
+	fi
+	if cap_esp32_overlay; then
+		case "${1:-}" in
+			list|status|inspect|apply|remove|remove-all|replay)
+				esp32-overlay "$@"
+				return ;;
+		esac
+	fi
+	case "${1:-}" in
+		active|apply|remove) esp32-dt "$@" ;;
+		status|list) esp32-dt active ;;
+		*) warn 'Usage on P4: esp32-config overlay list|status|inspect NAME|apply NAME [K=V...]|remove NAME|remove-all|replay'; return 2 ;;
+	esac
 }
 
 apply_setting()
@@ -79,7 +140,7 @@ apply_setting()
 		hostname) hostname -F "$CONFIG_ROOT/persist/etc/hostname" ;;
 		network) "$CONFIG_ROOT/etc/init.d/S40network" restart ;;
 		mounts) mount -a -T "$CONFIG_ROOT/persist/etc/fstab.extra" ;;
-		swap) swapon -a ;;
+		swap) do_zram enable ;;
 		ntp) "$CONFIG_ROOT/etc/init.d/S47ntpd" restart ;;
 		startup) "$CONFIG_ROOT/etc/init.d/S95userapp" restart ;;
 		*) die 'Choose hostname, network, mounts, swap, ntp or startup.' ;;
@@ -97,102 +158,32 @@ stop_setting()
 	esac
 }
 
-show_status()
+run_nonint()
 {
-	hostname
-	date
-	ip address
-	printf '\nSWAP\n'; cat /proc/swaps
-	printf '\nMOUNTS\n'; cat /proc/mounts
-	printf '\nINTERFACES\n'
-	if [ "$soc" = s31 ]; then s31-overlay status; else esp32-dt active; fi
-}
-
-actions_menu()
-{
-	local choice
-	while :; do
-		choice="$(ui_dialog --stdout --title 'Explicit actions' --cancel-label Back --menu \
-			"Stop networking before editing DHCP/static methods. These actions affect the running system.${UI_NOTICE:+\n$UI_NOTICE}" 22 78 12 \
-			stop-network 'Stop networking' network 'Restart networking' hostname 'Apply hostname' \
-			mounts 'Mount fstab entries' swap 'Enable fstab swap entries' stop-swap 'Stop all swap' \
-			ntp 'Restart NTP service' stop-ntp 'Stop NTP service' startup 'Restart startup program' \
-			stop-startup 'Stop startup program' password 'Run passwd' status 'System status')" || return 0
-		case "$choice" in
-			password) ui_dialog --clear; passwd; printf '\nPress Enter to return.'; read -r _ ;;
-			status) ui_show_command 'System status' show_status ;;
-			stop-*) ui_run_action 'Action' 'Running upstream service command...' '' stop_setting "${choice#stop-}" ;;
-			*) ui_run_action 'Action' 'Running upstream service command...' '' apply_setting "$choice" ;;
-		esac
-	done
-}
-
-main_menu()
-{
-	local choice
-	while :; do
-		choice="$(ui_dialog --stdout --title 'ESP32-S31 configuration' --cancel-label Finish --menu \
-			"Edit standard configuration files. Saving does not restart services.${UI_NOTICE:+\n$UI_NOTICE}" 22 78 12 \
-			hostname '/etc/hostname' network 'Wi-Fi address and startup: interfaces.d/wlan0' \
-			wifi 'Wi-Fi credentials: wpa_supplicant.conf' dns 'Static DNS for boot; DHCP may replace it at runtime' \
-			fstab 'Additional filesystem mounts: fstab.extra' timezone 'Timezone: /etc/localtime' ntp 'NTP servers: ntp.conf' \
-			ntp-service 'NTP startup: /etc/default/ntpd' startup 'Startup program: shell script' \
-			startup-service 'Program startup: /etc/default/userapp' radio-options 'Radio module options: modprobe.d' \
-			interfaces 'Live peripheral routes and USB' device-tree 'Edit device tree properties' usb-network 'USB address: interfaces.d/usb' \
-			usb-settings 'USB startup role: /etc/default/s31-usb' actions 'Apply, stop and diagnostic actions')" || return 0
-		UI_NOTICE=''
-		case "$choice" in
-			timezone) choose_timezone ;;
-			interfaces) interfaces_menu ;;
-			device-tree) device_tree_menu ;;
-			actions) actions_menu ;;
-			*) edit_setting "$choice" ;;
-		esac
-	done
-}
-
-device_tree_menu()
-{
-	local choice path property type value
-	while :; do
-		printf '\nESP32 device tree\n'
-		printf '%s\n' '1  System status' '2  List device tree nodes' \
-			'3  List node properties' '4  Read a property in hex' \
-			'5  Save a property to the staged device tree' 'q  Exit'
-		printf 'Selection: '
-		IFS= read -r choice || return 0
-		case "$choice" in
-			1) show_status ;;
-			2) dt_cli nodes ;;
-			3|4|5)
-				printf 'Node path: '; IFS= read -r path || return 0
-				if [ "$choice" = 3 ]; then dt_cli properties "$path"; continue; fi
-				printf 'Property: '; IFS= read -r property || return 0
-				if [ "$choice" = 4 ]; then dt_cli get "$path" "$property"; continue; fi
-				printf 'Type (string, u32, hex, empty): '
-				IFS= read -r type || return 0
-				if [ "$type" = empty ]; then
-					dt_cli save "$path" "$property" "$type"
-				else
-					printf 'Value: '; IFS= read -r value || return 0
-					dt_cli save "$path" "$property" "$type" "$value"
-				fi
-				;;
-			q) return 0 ;;
-		esac
-	done
-}
-
-overlay_cli()
-{
-	if [ "$soc" = s31 ]; then
-		s31-overlay "$@"
-		return
-	fi
-	case "$1" in
-		active|apply|remove) esp32-dt "$@" ;;
-		status|list) esp32-dt active ;;
-		*) warn 'Usage on P4: esp32-config overlay status|apply FILE|remove NAME'; return 2 ;;
+	local fn="${1:-}"
+	[ -n "$fn" ] || { warn 'Usage: esp32-config nonint FUNCTION [ARG ...]'; return 2; }
+	shift
+	case "$fn" in
+		do_hostname) [ "$#" -eq 1 ] || return 2; do_hostname "$1" ;;
+		do_timezone) [ "$#" -eq 1 ] || return 2; do_timezone "$1" ;;
+		do_wifi) [ "$#" -ge 1 ] && [ "$#" -le 2 ] || return 2; do_wifi "$@" ;;
+		do_network_dhcp) [ "$#" -eq 1 ] || return 2; do_network_dhcp "$1" ;;
+		do_network_static) [ "$#" -ge 3 ] && [ "$#" -le 5 ] || return 2; do_network_static "$@" ;;
+		do_ntp) [ "$#" -ge 1 ] || return 2; do_ntp "$@" ;;
+		do_startup) [ "$#" -ge 1 ] && [ "$#" -le 2 ] || return 2; do_startup "$@" ;;
+		do_radio) [ "$SOC" = s31 ] || die 'Radio options are S31-only.'; [ "$#" -eq 1 ] || return 2; do_radio "$1" ;;
+		do_zram) [ "$#" -ge 1 ] && [ "$#" -le 2 ] || return 2; do_zram "$@" ;;
+		do_fstab_add) [ "$#" -ge 2 ] && [ "$#" -le 4 ] || return 2; do_fstab_add "$@" ;;
+		do_fstab_remove) [ "$#" -eq 1 ] || return 2; do_fstab_remove "$1" ;;
+		do_dt_save) [ "$#" -ge 3 ] || return 2; dt_cli save "$@" ;;
+		do_dt_discard) [ "$#" -eq 0 ] || return 2; dt_cli discard ;;
+		do_overlay_enable)
+			[ "$#" -ge 1 ] || return 2
+			if [ "$SOC" = s31 ]; then s31-overlay apply "$@"; else esp32-overlay apply "$@"; fi ;;
+		do_overlay_disable)
+			[ "$#" -eq 1 ] || return 2
+			if [ "$SOC" = s31 ]; then s31-overlay remove "$1"; else esp32-overlay remove "$1"; fi ;;
+		*) warn "Unknown nonint function: $fn"; return 2 ;;
 	esac
 }
 
@@ -201,25 +192,20 @@ usage()
 	cat <<'HELP'
 Usage:
   esp32-config [menu|status]
-  esp32-config edit SETTING             edit a native configuration file
-  esp32-config write SETTING            save file contents from stdin
+  esp32-config nonint FUNC [ARG ...]
+    Functions: do_hostname, do_timezone, do_wifi, do_network_dhcp,
+               do_network_static, do_ntp, do_startup, do_radio,
+               do_zram, do_fstab_add, do_fstab_remove, do_dt_save, do_dt_discard,
+               do_overlay_enable, do_overlay_disable
   esp32-config timezone ZONE
   esp32-config apply hostname|network|mounts|swap|ntp|startup
   esp32-config stop network|swap|ntp|startup
   esp32-config password
-  esp32-config interfaces              live peripheral configuration menu
+  esp32-config interfaces
   esp32-config overlay COMMAND [ARG ...]
   esp32-config dt nodes|properties|get|save|export|discard
-  esp32-config usb status|configure MODE|apply|stop|menu
-  esp32-config radio start|stop|restart
-
-SETTING: hostname, network, wifi, dns, fstab, ntp, ntp-service,
-         startup, startup-service, radio-options, usb-network, usb-settings.
-
-Saves edit the native files only. Apply and stop are explicit actions.
-Stop networking before changing its DHCP/static method. Upstream DHCP
-manages resolv.conf; use manual resolver settings with static connections.
-Live peripheral and USB changes are board-specific hardware actions.
+  esp32-config usb status|configure MODE|apply|stop|menu     (S31 only)
+  esp32-config radio start|stop|restart                       (S31 only)
 HELP
 }
 
@@ -228,37 +214,43 @@ command="${1:-menu}"
 case "$command" in -h|--help|help) usage; exit 0 ;; esac
 require_root
 prepare_runtime || die 'Cannot create the runtime directory.'
-if [ "$soc" = p4 ]; then
-	case "$command" in
-		menu) [ "$#" -eq 0 ] && [ -t 0 ] && [ -t 1 ] || exit 2; device_tree_menu; exit $? ;;
-		interfaces) [ "$#" -eq 0 ] || exit 2; dt_cli nodes; exit $? ;;
-		usb|radio) die 'This action is available on S31.' ;;
-	esac
-fi
+
 case "$command" in
-	menu|edit|interfaces)
-		have dialog && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] || die 'A terminal and dialog are required.'
-		ui_prepare_terminal ;;
+	menu|interfaces)
+		if have dialog && [ -t 0 ] && [ -t 1 ] && [ -t 2 ]; then
+			ui_prepare_terminal
+		elif [ "$SOC" = p4 ] && [ "$command" = menu ]; then
+			[ -t 0 ] && [ -t 1 ] || exit 2
+			device_tree_menu
+			exit $?
+		else
+			die 'A terminal and dialog are required.'
+		fi ;;
 esac
+
 case "$command" in
 	menu) [ "$#" -eq 0 ] || exit 2; main_menu ;;
-	edit) [ "$#" -eq 1 ] || exit 2; edit_setting "$1" ;;
-	write)
-		[ "$#" -eq 1 ] || exit 2
-		setting "$1"
-		draft="$(mktemp "$RUN_DIR/input.XXXXXX")" || exit 1
-		cat >"$draft" && save_file "$CONFIG_FILE" "$CONFIG_MODE" "$draft"
-		result=$?; rm -f "$draft"; exit "$result" ;;
-	timezone) [ "$#" -eq 1 ] || exit 2; set_timezone "$1" ;;
+	nonint) run_nonint "$@" ;;
+	timezone) [ "$#" -eq 1 ] || exit 2; do_timezone "$1" ;;
 	apply) [ "$#" -eq 1 ] || exit 2; apply_setting "$1" ;;
 	stop) [ "$#" -eq 1 ] || exit 2; stop_setting "$1" ;;
-	password) [ "$#" -eq 0 ] || exit 2; passwd ;;
+	password) [ "$#" -eq 0 ] || exit 2; do_password ;;
 	status) [ "$#" -eq 0 ] || exit 2; show_status ;;
-	interfaces) [ "$#" -eq 0 ] || exit 2; interfaces_menu ;;
+	interfaces) [ "$#" -eq 0 ] || exit 2; interface_options_menu ;;
 	dt) [ "$#" -gt 0 ] || exit 2; dt_cli "$@" ;;
 	overlay) [ "$#" -gt 0 ] || exit 2; overlay_cli "$@" ;;
 	usb)
-		if [ "${1:-}" = menu ]; then ui_prepare_terminal; usb_menu; else usb_cli "$@"; fi ;;
-	radio) [ "$#" -eq 1 ] || exit 2; "$CONFIG_ROOT/etc/init.d/S00s31-radio" "$1" ;;
+		[ "$SOC" = s31 ] || die 'This action is available on S31.'
+		if [ "${1:-}" = menu ]; then
+			have dialog && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] || die 'A terminal and dialog are required.'
+			ui_prepare_terminal
+			usb_menu
+		else
+			usb_cli "$@"
+		fi ;;
+	radio)
+		[ "$SOC" = s31 ] || die 'This action is available on S31.'
+		[ "$#" -eq 1 ] || exit 2
+		"$CONFIG_ROOT/etc/init.d/S00s31-radio" "$1" ;;
 	*) usage; exit 2 ;;
 esac

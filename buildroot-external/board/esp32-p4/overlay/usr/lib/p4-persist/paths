@@ -1,0 +1,15 @@
+# Keep the boot fstab and DHCP-owned resolv.conf in the SquashFS image.
+copy /etc/hostname
+link /etc/network/interfaces.d
+link /etc/default/ntpd
+link /etc/default/userapp
+link /etc/ntp.conf
+link /etc/localtime
+link /etc/timezone
+link /etc/passwd
+link /etc/shadow
+link /etc/group
+link /etc/gshadow
+link /usr/local/bin/startup-program
+link /root
+link /home
