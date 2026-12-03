@@ -50,17 +50,21 @@ if not (
 addr, n = struct.unpack_from("<II", spl, 24)
 if addr != spl_entry or not 0 < n < 0xB000 or n > len(spl) - 33:
     p.error("SPL segment lies outside its reserved SRAM or ESP image")
-rootfs_off = 0xC00000
-persist_off = 0xF00000
+rootfs_off = 0xB10000 if a.native_mmu else 0xC00000
+persist_off = 0xE80000 if a.native_mmu else 0xF00000
 rootfs = a.rootfs.read_bytes()
-if (
-    len(rootfs) < 96
-    or len(rootfs) > persist_off - rootfs_off
-    or rootfs[:4] != b"hsqs"
-):
-    p.error("expected a SquashFS image fitting the 3 MiB rootfs slot")
-if not 96 <= struct.unpack_from("<Q", rootfs, 40)[0] <= len(rootfs):
-    p.error("invalid SquashFS bytes-used field")
+if not 96 <= len(rootfs) <= persist_off - rootfs_off:
+    p.error("root filesystem does not fit the selected flash layout")
+if a.native_mmu:
+    if rootfs[:4] != struct.pack("<I", 0x28CD3D45):
+        p.error("expected a little-endian CramFS image for the MMU kernel")
+    if not 96 <= struct.unpack_from("<I", rootfs, 4)[0] <= len(rootfs):
+        p.error("invalid CramFS size field")
+else:
+    if rootfs[:4] != b"hsqs":
+        p.error("expected a SquashFS image")
+    if not 96 <= struct.unpack_from("<Q", rootfs, 40)[0] <= len(rootfs):
+        p.error("invalid SquashFS bytes-used field")
 with tempfile.TemporaryDirectory(dir=out) as td:
     t = Path(td)
     nodes = []

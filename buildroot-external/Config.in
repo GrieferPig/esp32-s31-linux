@@ -1,4 +1,5 @@
 source "$BR2_EXTERNAL_ESP32_S31_PATH/toolchain/toolchain-external-s31/Config.in.options"
+source "$BR2_EXTERNAL_ESP32_S31_PATH/toolchain/toolchain-external-p4/Config.in.options"
 
 source "$BR2_EXTERNAL_ESP32_S31_PATH/package/esp32-dt/Config.in"
 

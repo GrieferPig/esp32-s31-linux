@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
-P4_FIRMWARE_VERSION = fw-v0.3.2
-P4_FIRMWARE_SITE = https://github.com/GrieferPig/esp32-s31-linux-firmware/releases/download/$(P4_FIRMWARE_VERSION)
+P4_FIRMWARE_VERSION = universal-16bd201abaf2
+P4_FIRMWARE_SITE = file://$(BR2_EXTERNAL_ESP32_S31_PATH)/../firmware-inputs
+P4_FIRMWARE_SITE_METHOD = file
 P4_FIRMWARE_SOURCE = p4-firmware-inputs.tar
 P4_FIRMWARE_STRIP_COMPONENTS = 0
 P4_FIRMWARE_LICENSE = GPL-2.0+
