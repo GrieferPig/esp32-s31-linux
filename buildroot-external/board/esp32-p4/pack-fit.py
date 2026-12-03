@@ -25,33 +25,39 @@ a = p.parse_args()
 out = a.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 fit_off, capacity = 0xF0000, 16 << 20
+uboot_dest = 0x4FF40000
+spl_entry = 0x4FF6B000
 devices = [
-    ("uboot", a.uboot, "standalone", "u-boot", 0x100000, 0x4FF00000, 0x2B000),
+    ("uboot", a.uboot, "standalone", "u-boot", 0x100000, uboot_dest, 0x2B000),
     ("linux", a.linux, "kernel", "linux", 0x200000, 0x40200000, 0x900000),
     ("dtb", a.dtb, "flat_dt", "linux", 0xB00000, 0x40B00000, 0x10000),
 ]
 spl = a.spl.read_bytes()
+if len(spl) > 32:
+    chip_id, _, min_rev, max_rev = struct.unpack_from("<HBHH", spl, 12)
+else:
+    chip_id, min_rev, max_rev = 0, 0, 0
 if not (
     32 < len(spl) <= fit_off - 0x2000
     and spl[:2] == b"\xe9\x01"
-    and struct.unpack_from("<I", spl, 4)[0] == 0x4FF2B000
-    and struct.unpack_from("<H", spl, 12)[0] == 0x12
+    and struct.unpack_from("<I", spl, 4)[0] == spl_entry
+    and chip_id == 0x12
+    and min_rev <= 103
+    and max_rev >= 300
 ):
-    p.error("expected direct ROM -> P4 U-Boot single-segment SPL")
+    p.error("expected direct ROM -> universal P4 U-Boot single-segment SPL")
 addr, n = struct.unpack_from("<II", spl, 24)
-if addr != 0x4FF2B000 or not 0 < n < 0xB000 or n > len(spl) - 33:
+if addr != spl_entry or not 0 < n < 0xB000 or n > len(spl) - 33:
     p.error("SPL segment lies outside its reserved SRAM or ESP image")
-rootfs_off = 0xC00000
-persist_off = 0xF00000
+rootfs_off = 0xB10000
+persist_off = 0xE80000
 rootfs = a.rootfs.read_bytes()
-if (
-    len(rootfs) < 96
-    or len(rootfs) > persist_off - rootfs_off
-    or rootfs[:4] != b"hsqs"
-):
-    p.error("expected a SquashFS image fitting the 3 MiB rootfs slot")
-if not 96 <= struct.unpack_from("<Q", rootfs, 40)[0] <= len(rootfs):
-    p.error("invalid SquashFS bytes-used field")
+if not 96 <= len(rootfs) <= persist_off - rootfs_off:
+    p.error("root filesystem does not fit the selected flash layout")
+if rootfs[:4] != struct.pack("<I", 0x28CD3D45):
+    p.error("expected a little-endian CramFS image for the MMU kernel")
+if not 96 <= struct.unpack_from("<I", rootfs, 4)[0] <= len(rootfs):
+    p.error("invalid CramFS size field")
 with tempfile.TemporaryDirectory(dir=out) as td:
     t = Path(td)
     nodes = []
@@ -82,7 +88,7 @@ with tempfile.TemporaryDirectory(dir=out) as td:
 
     its = t / "p4.its"
     its.write_text(
-        '/dts-v1/; / { description = "ESP32-P4 rev1.3 native MMU Linux"; '
+        '/dts-v1/; / { description = "ESP32-P4 universal native MMU Linux"; '
         "#address-cells = <1>; images {\n"
         + "\n".join(nodes)
         + '\n}; configurations { default = "p4"; p4 { firmware = "uboot"; '

@@ -8,13 +8,10 @@ LINUX_MAKE_FLAGS += INSTALL_MOD_STRIP=1
 LINUX_MAKE_FLAGS += CFLAGS_esp32p4-dsi.o=-I$(LINUX_DIR)/drivers/video/fbdev
 endif
 
-# ESP32-P4 native MMU userspace builds musl static-pie (ET_DYN, no PT_INTERP).
-# BR2_STATIC_LIBS=y appends -static and enables BusyBox CONFIG_STATIC, which
-# overrides GCC's -static-pie startfile spec (picking crt1.o instead of rcrt1.o).
-ifneq ($(filter -static-pie,$(call qstrip,$(BR2_TARGET_LDFLAGS))),)
+# Keep GCC's static-PIE startup files for the P4 MMU root filesystem.
+ifeq ($(BR2_TOOLCHAIN_EXTERNAL_P4),y)
 TARGET_CFLAGS := $(filter-out -static,$(TARGET_CFLAGS)) -fPIE
 TARGET_CXXFLAGS := $(filter-out -static,$(TARGET_CXXFLAGS)) -fPIE
-TARGET_FCFLAGS := $(filter-out -static,$(TARGET_FCFLAGS)) -fPIE
 TARGET_LDFLAGS := $(filter-out -static,$(TARGET_LDFLAGS))
 GCC_COMMON_TARGET_LDFLAGS := $(filter-out -static-pie,$(GCC_COMMON_TARGET_LDFLAGS))
 BUSYBOX_LDFLAGS := $(filter-out -static-pie,$(BUSYBOX_LDFLAGS))
