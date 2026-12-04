@@ -17,9 +17,7 @@ show_status()
 		cat /proc/mounts 2>/dev/null || :
 	fi
 	printf '\nDEVICE TREE / INTERFACES\n'
-	if cap_s31_overlay; then
-		s31-overlay status 2>/dev/null || :
-	elif cap_esp32_overlay; then
+	if cap_esp32_overlay; then
 		esp32-overlay status 2>/dev/null || :
 	elif cap_esp32_dt; then
 		esp32-dt active 2>/dev/null || :

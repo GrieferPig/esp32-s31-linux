@@ -10,60 +10,31 @@ soc_init
 . "$libdir/localisation.sh"
 . "$libdir/storage.sh"
 . "$libdir/advanced.sh"
-if [ "$SOC" = s31 ]; then
-	. "$libdir/interfaces.sh"
-	. "$libdir/usb.sh"
-elif [ "$SOC" = p4 ]; then
-	. "$libdir/p4-overlays.sh"
-fi
+. "$libdir/interfaces.sh"
+. "$libdir/usb.sh"
 
 interface_options_menu()
 {
-	local choice profiles name label status query_status current persisted nl
-	nl="$(printf '\n.')"; nl="${nl%.}"
+	local choice profiles name label status query_status current persisted
 	while :; do
 		set --
 		cap_esp32_dt && set -- "$@" I1 'Device Tree      Inspect nodes & stage DTB properties'
-		if [ "$SOC" = p4 ] && cap_esp32_overlay; then
-			profiles="$(mktemp "$RUN_DIR/p4-overlays.XXXXXX")" || return 1
+		cap_usb_gadget && set -- "$@" I2 'USB              Configure OTG role (host, serial or network)'
+		if cap_esp32_overlay; then
+			profiles="$(mktemp "$RUN_DIR/interfaces.XXXXXX")" || return 1
 			esp32-overlay list >"$profiles" 2>/dev/null || :
 			current="$(esp32-overlay status 2>/dev/null)"; query_status=$?
 			persisted="$(printf '%s\n' "$current" | sed -n 's/^persisted: \([^ ]*\).*/\1/p')"
 			current="$(printf '%s\n' "$current" | sed -n 's/^active: \([^ ]*\).*/\1/p')"
 			while IFS= read -r name; do
-				[ -n "$name" ] || continue
-				p4_overlay_set_label "$name"
-				status=Disabled
-				if [ "$query_status" -ne 0 ]; then
-					status=Unavailable
-				else
-					case "${nl}${current}${nl}" in
-						*"${nl}${name}${nl}"*) status=Enabled ;;
-						*)
-							case "${nl}${persisted}${nl}" in
-								*"${nl}${name}${nl}"*) status='Saved for boot' ;;
-							esac ;;
-					esac
-				fi
-				set -- "$@" "ov:$name" "$P4_OV_LABEL ($status)"
+				interface_available "$name" || continue
+				label="$(interface_label "$name")"; status=Disabled
+				if [ "$query_status" -ne 0 ]; then status=Unavailable
+				elif printf '%s\n' "$current" | grep -qx "$name"; then status=Enabled
+				elif printf '%s\n' "$persisted" | grep -qx "$name"; then status='Saved for boot'; fi
+				set -- "$@" "ov:$name" "$label ($status)"
 			done <"$profiles"
 			rm -f "$profiles"
-		elif [ "$SOC" = s31 ]; then
-			cap_usb_gadget && set -- "$@" I2 'USB              Configure OTG role (host, serial or network)'
-			if cap_s31_overlay; then
-				profiles="$(mktemp "$RUN_DIR/interfaces.XXXXXX")" || return 1
-				s31-overlay list >"$profiles" 2>/dev/null || :
-				current="$(s31-overlay status 2>/dev/null)"; query_status=$?
-				current="$(printf '%s\n' "$current" | sed -n 's/^active: \([^ ]*\).*/\1/p')"
-				while IFS= read -r name; do
-					interface_available "$name" || continue
-					label="$(interface_label "$name")"; status=Disabled
-					if [ "$query_status" -ne 0 ]; then status=Unavailable
-					elif printf '%s\n' "$current" | grep -qx "$name"; then status=Enabled; fi
-					set -- "$@" "ov:$name" "$label ($status)"
-				done <"$profiles"
-				rm -f "$profiles"
-			fi
 		fi
 		[ "$#" -gt 0 ] || { ui_msg 'Interface Options' 'No configurable interfaces detected.'; return 0; }
 		choice="$(ui_menu 'Interface Options' "Enable/disable interfaces and device tree:${UI_NOTICE:+\n$UI_NOTICE}" Back "$@")" || return 0
@@ -71,12 +42,7 @@ interface_options_menu()
 		case "$choice" in
 			I1) dt_dialog_menu ;;
 			I2) usb_menu ;;
-			ov:*)
-				if [ "$SOC" = p4 ]; then
-					p4_overlay_edit "${choice#ov:}"
-				else
-					interface_edit "${choice#ov:}"
-				fi ;;
+			ov:*) interface_edit "${choice#ov:}" ;;
 		esac
 	done
 }
@@ -89,7 +55,7 @@ main_menu()
 			1 'System Options        Wireless LAN, network, password, hostname, startup' \
 			2 'Interface Options     Device tree, overlays and hardware interfaces' \
 			3 'Localisation Options  Timezone and NTP clock sync' \
-			4 'Performance & Storage ZRAM swap and extra persistent mounts' \
+			4 'Storage Configure extra persistent mounts' \
 			5 'Advanced Options      System status, discard staged DT and reboot' \
 			6 'About esp32-config    Board, kernel and configuration summary'
 		choice="$(ui_menu "$BACKTITLE" "Board: $BOARD_MODEL${UI_NOTICE:+\n$UI_NOTICE}" Finish "$@")" || break
@@ -116,22 +82,7 @@ main_menu()
 
 overlay_cli()
 {
-	if [ "$SOC" = s31 ]; then
-		s31-overlay "$@"
-		return
-	fi
-	if cap_esp32_overlay; then
-		case "${1:-}" in
-			list|status|inspect|apply|remove|remove-all|replay)
-				esp32-overlay "$@"
-				return ;;
-		esac
-	fi
-	case "${1:-}" in
-		active|apply|remove) esp32-dt "$@" ;;
-		status|list) esp32-dt active ;;
-		*) warn 'Usage on P4: esp32-config overlay list|status|inspect NAME|apply NAME [K=V...]|remove NAME|remove-all|replay'; return 2 ;;
-	esac
+	esp32-overlay "$@"
 }
 
 apply_setting()
@@ -140,10 +91,9 @@ apply_setting()
 		hostname) hostname -F "$CONFIG_ROOT/persist/etc/hostname" ;;
 		network) "$CONFIG_ROOT/etc/init.d/S40network" restart ;;
 		mounts) mount -a -T "$CONFIG_ROOT/persist/etc/fstab.extra" ;;
-		swap) do_zram enable ;;
 		ntp) "$CONFIG_ROOT/etc/init.d/S47ntpd" restart ;;
 		startup) "$CONFIG_ROOT/etc/init.d/S95userapp" restart ;;
-		*) die 'Choose hostname, network, mounts, swap, ntp or startup.' ;;
+		*) die 'Choose hostname, network, mounts, ntp or startup.' ;;
 	esac
 }
 
@@ -151,10 +101,9 @@ stop_setting()
 {
 	case "$1" in
 		network) "$CONFIG_ROOT/etc/init.d/S40network" stop ;;
-		swap) swapoff -a ;;
 		ntp) "$CONFIG_ROOT/etc/init.d/S47ntpd" stop ;;
 		startup) "$CONFIG_ROOT/etc/init.d/S95userapp" stop ;;
-		*) die 'Choose network, swap, ntp or startup.' ;;
+		*) die 'Choose network, ntp or startup.' ;;
 	esac
 }
 
@@ -172,17 +121,16 @@ run_nonint()
 		do_ntp) [ "$#" -ge 1 ] || return 2; do_ntp "$@" ;;
 		do_startup) [ "$#" -ge 1 ] && [ "$#" -le 2 ] || return 2; do_startup "$@" ;;
 		do_radio) [ "$SOC" = s31 ] || die 'Radio options are S31-only.'; [ "$#" -eq 1 ] || return 2; do_radio "$1" ;;
-		do_zram) [ "$#" -ge 1 ] && [ "$#" -le 2 ] || return 2; do_zram "$@" ;;
 		do_fstab_add) [ "$#" -ge 2 ] && [ "$#" -le 4 ] || return 2; do_fstab_add "$@" ;;
 		do_fstab_remove) [ "$#" -eq 1 ] || return 2; do_fstab_remove "$1" ;;
 		do_dt_save) [ "$#" -ge 3 ] || return 2; dt_cli save "$@" ;;
 		do_dt_discard) [ "$#" -eq 0 ] || return 2; dt_cli discard ;;
 		do_overlay_enable)
 			[ "$#" -ge 1 ] || return 2
-			if [ "$SOC" = s31 ]; then s31-overlay apply "$@"; else esp32-overlay apply "$@"; fi ;;
+			esp32-overlay apply "$@" ;;
 		do_overlay_disable)
 			[ "$#" -eq 1 ] || return 2
-			if [ "$SOC" = s31 ]; then s31-overlay remove "$1"; else esp32-overlay remove "$1"; fi ;;
+			esp32-overlay remove "$1" ;;
 		*) warn "Unknown nonint function: $fn"; return 2 ;;
 	esac
 }
@@ -195,11 +143,11 @@ Usage:
   esp32-config nonint FUNC [ARG ...]
     Functions: do_hostname, do_timezone, do_wifi, do_network_dhcp,
                do_network_static, do_ntp, do_startup, do_radio,
-               do_zram, do_fstab_add, do_fstab_remove, do_dt_save, do_dt_discard,
+               do_fstab_add, do_fstab_remove, do_dt_save, do_dt_discard,
                do_overlay_enable, do_overlay_disable
   esp32-config timezone ZONE
-  esp32-config apply hostname|network|mounts|swap|ntp|startup
-  esp32-config stop network|swap|ntp|startup
+  esp32-config apply hostname|network|mounts|ntp|startup
+  esp32-config stop network|ntp|startup
   esp32-config password
   esp32-config interfaces
   esp32-config overlay COMMAND [ARG ...]

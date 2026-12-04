@@ -1,0 +1,9 @@
+config BR2_PACKAGE_ESP32_CONFIG
+	bool "esp32-config C prototype (build only)"
+	depends on BR2_LINUX_KERNEL
+	select BR2_PACKAGE_NCURSES if BR2_USE_MMU
+	help
+	  Cross-build the integrated ESP32 device configuration utility for
+	  testing. It does not yet replace the installed shell tool.
+	  MMU systems use the in-process libdialog menu; NOMMU systems use
+	  the C text menu.

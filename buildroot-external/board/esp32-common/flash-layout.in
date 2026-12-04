@@ -1,0 +1,38 @@
+menu "ESP32 NOR image layout"
+	depends on BR2_PACKAGE_S31_FIRMWARE || BR2_TOOLCHAIN_EXTERNAL_P4
+
+choice
+	prompt "Physical Flash capacity"
+	default BR2_ESP32_FLASH_16M
+
+config BR2_ESP32_FLASH_16M
+	bool "16 MiB"
+
+config BR2_ESP32_FLASH_32M
+	bool "32 MiB"
+	help
+	  Generate an image for 32 MiB NOR. The bootloader and Linux
+	  still use the 24-bit mapped window for XIP. The upper area
+	  is a data partition and requires verified four-byte NOR commands.
+
+endchoice
+
+config BR2_ESP32_ROOTFS_OFFSET
+	hex "Rootfs offset (bytes)"
+	default 0xA00000
+	range 0x500000 0xF00000
+	help
+	  Rootfs starts on a 64 KiB boundary. The kernel image always
+	  starts at 0x400000; rootfs ends at 0x1000000.
+
+config BR2_ESP32_PERSIST_OFFSET
+	hex "Persist offset (0 for board default)"
+	default 0x0
+	range 0x0 0x3F6000
+	help
+	  8 KiB-aligned offset for the start of the JFFS2 partition.
+	  Its end is always 0x400000. At least 40 KiB is required for
+	  JFFS2. Zero means 0x06e000 for native P4 or 0x22e000 for S31
+	  (after the radio bundle).
+
+endmenu

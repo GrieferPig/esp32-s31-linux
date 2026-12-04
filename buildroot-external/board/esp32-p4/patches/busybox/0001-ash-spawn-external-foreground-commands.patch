@@ -1,0 +1,260 @@
+From: esp32-s31-linux contributors
+Subject: [PATCH] ash: spawn ordinary external foreground commands
+
+Avoid creating a copied address space for a simple external command when
+the platform's vfork implementation uses a real fork. Use one PATH/exec
+implementation for direct exec and posix_spawn, retaining ash's own
+ENOEXEC interpreter and exit status reporting. The regular job table
+still tracks the new PID. Keep the child-side tty handoff and standalone
+applet semantics that portable posix_spawn cannot express.
+
+Upstream-Status: Inappropriate [embedded toolchain launch optimization]
+---
+--- a/shell/ash.c
++++ b/shell/ash.c
+@@ -288,6 +288,7 @@
+ 
+ #include "unicode.h"
+ #include "shell_common.h"
++#include <spawn.h>
+ #if ENABLE_FEATURE_SH_MATH
+ # include "math.h"
+ #else
+@@ -6170,10 +6171,17 @@
+ }
+ #endif
+ 
+-static void
+-tryexec(const char *cmd, char **argv, char **envp)
++struct spawn_exec {
++	const posix_spawnattr_t *attr;
++	pid_t pid;
++};
++
++static int
++exec_or_spawn(const char *cmd, char **argv, char **envp,
++		struct spawn_exec *spawn)
+ {
+- repeat:
++	if (spawn)
++		return posix_spawn(&spawn->pid, cmd, NULL, spawn->attr, argv, envp);
+ #ifdef SYSV
+ 	do {
+ 		execve(cmd, argv, envp);
+@@ -6181,89 +6189,138 @@
+ #else
+ 	execve(cmd, argv, envp);
+ #endif
+-	if (cmd != bb_busybox_exec_path && errno == ENOEXEC) {
+-		/* Run "cmd" as a shell script:
+-		 * http://pubs.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html
+-		 * "If the execve() function fails with ENOEXEC, the shell
+-		 * shall execute a command equivalent to having a shell invoked
+-		 * with the command name as its first operand,
+-		 * with any remaining arguments passed to the new shell"
+-		 *
+-		 * That is, do not use $SHELL, user's shell, or /bin/sh;
+-		 * just call ourselves.
+-		 *
+-		 * Note that bash reads ~80 chars of the file, and if it sees
+-		 * a zero byte before it sees newline, it doesn't try to
+-		 * interpret it, but fails with "cannot execute binary file"
+-		 * message and exit code 126. For one, this prevents attempts
+-		 * to interpret foreign ELF binaries as shell scripts.
+-		 */
+-		argv[0] = (char*) cmd;
+-		cmd = bb_busybox_exec_path;
+-		/* NB: this is only possible because all callers of shellexec()
+-		 * ensure that the argv[-1] slot exists!
++	return errno;
++}
++
++/* argv[-1] is reserved by the caller for an executable text file. */
++static int
++tryexec(const char *cmd, char **argv, char **envp, struct spawn_exec *spawn)
++{
++	int e = exec_or_spawn(cmd, argv, envp, spawn);
++
++	if (cmd != bb_busybox_exec_path && e == ENOEXEC) {
++		/* POSIX: execute a text file with no interpreter as a shell
++		 * script. Reuse this ash rather than consulting $SHELL.
+ 		 */
+-		argv--;
+-		argv[0] = (char*) "ash";
+-		goto repeat;
++		char *original_arg = argv[0];
++
++		argv[0] = (char *)cmd;
++		argv[-1] = (char *)"ash";
++		e = exec_or_spawn(bb_busybox_exec_path, argv - 1, envp, spawn);
++		argv[0] = original_arg;
+ 	}
++	return e;
+ }
+ 
+-/*
+- * Exec a program.  Never returns.  If you change this routine, you may
+- * have to change the find_command routine as well.
+- * argv[-1] must exist and be writable! See tryexec() for why.
++/* Share ash PATH lookup (including its hash index and % options) across
++ * exec and posix_spawn. posix_spawnp would repeat a different PATH search.
+  */
+-static void shellexec(char *prog, char **argv, const char *path, int idx)
++static int
++search_exec(const char *prog, char **argv, const char *path, int idx,
++		struct spawn_exec *spawn)
+ {
+-	char *cmdname;
+-	int e;
+-	char **envp;
+-	int exerrno;
++	char **envp = listvars(VEXPORT, VUNSET, /*strlist:*/ NULL, /*end:*/ NULL);
++	int e = ENOENT;
+ 
+-	envp = listvars(VEXPORT, VUNSET, /*strlist:*/ NULL, /*end:*/ NULL);
+-	if (strchr(prog, '/') != NULL) {
+-		tryexec(prog, argv, envp);
+-		e = errno;
+-	} else {
++	if (strchr(prog, '/'))
++		return tryexec(prog, argv, envp, spawn);
+ #if ENABLE_FEATURE_SH_STANDALONE
++	if (!spawn) {
+ 		int applet_no = find_applet_by_name(prog);
+ 		if (applet_no >= 0)
+ 			tryexec_applet(applet_no, prog, argv, envp);
+-		/* We tried execing ourself, but it didn't work.
+-		 * Maybe /proc/self/exe doesn't exist?
+-		 */
++	}
+ #endif
+-		e = ENOENT;
+-		while (padvance(&path, argv[0]) >= 0) {
+-			cmdname = stackblock();
+-			if (--idx < 0 && pathopt == NULL) {
+-				tryexec(cmdname, argv, envp);
+-				if (errno != ENOENT && errno != ENOTDIR)
+-					e = errno;
+-			}
++	while (padvance(&path, prog) >= 0) {
++		if (--idx < 0 && pathopt == NULL) {
++			int err = tryexec(stackblock(), argv, envp, spawn);
++			if (err == 0)
++				return 0;
++			if (err != ENOENT && err != ENOTDIR)
++				e = err;
+ 		}
+ 	}
++	return e;
++}
+ 
+-	/* Map to POSIX errors */
++static int exec_error_status(int e)
++{
+ 	switch (e) {
+-	default:
+-		exerrno = 126;
+-		break;
+ 	case ELOOP:
+ 	case ENAMETOOLONG:
+ 	case ENOENT:
+ 	case ENOTDIR:
+-		exerrno = 127;
+-		break;
++		return 127;
++	default:
++		return 126;
+ 	}
+-	exitstatus = exerrno;
+-	TRACE(("shellexec failed for %s, errno %d, suppress_int %d\n",
+-		prog, e, suppress_int));
++}
++
++/* Exec a program, replacing the current process. Never returns. */
++static void shellexec(char *prog, char **argv, const char *path, int idx)
++{
++	int e = search_exec(prog, argv, path, idx, NULL);
++
++	exitstatus = exec_error_status(e);
+ 	ash_msg_and_raise(EXEND, "%s: %s", prog, errmsg(e, E_EXEC));
+ 	/* NOTREACHED */
+ }
+ 
++static struct job *
++spawnexec(union node *n, char **argv, const char *path, int idx)
++{
++	posix_spawnattr_t attr;
++	struct spawn_exec spawn = { .attr = &attr };
++	sigset_t empty, defaults;
++	struct job *jp;
++	int e;
++
++	/* The shell already applied redirections and command assignments.
++	 * Like forkchild(FORK_FG) on the non-job-control path, restore
++	 * shell-installed soft ignores, but preserve inherited and explicit
++	 * ignored traps. Exec resets caught signals without our intervention.
++	 */
++	sigemptyset(&empty);
++	sigemptyset(&defaults);
++	if (rootshell) {
++		if (!trap[SIGQUIT] && sigmode[SIGQUIT - 1] == S_IGN)
++			sigaddset(&defaults, SIGQUIT);
++		if (iflag && !trap[SIGINT] && sigmode[SIGINT - 1] == S_IGN)
++			sigaddset(&defaults, SIGINT);
++		if (iflag && !trap[SIGTERM] && sigmode[SIGTERM - 1] == S_IGN)
++			sigaddset(&defaults, SIGTERM);
++	}
++	e = posix_spawnattr_init(&attr);
++	if (e == 0) {
++		e = posix_spawnattr_setflags(&attr,
++				POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
++		if (e == 0)
++			e = posix_spawnattr_setsigmask(&attr, &empty);
++		if (e == 0)
++			e = posix_spawnattr_setsigdefault(&attr, &defaults);
++		jp = NULL;
++		if (e == 0) {
++			jp = makejob(1);
++			sigblockall(NULL);
++			e = search_exec(argv[0], argv, path, idx, &spawn);
++			sigclearmask();
++		}
++		posix_spawnattr_destroy(&attr);
++		if (e == 0) {
++			forkparent(jp, n, FORK_FG, spawn.pid);
++			return jp;
++		}
++		if (jp)
++			freejob(jp);
++	}
++	/* A failed spawn has no child for ash to wait on. Keep the usual
++	 * shell exit status and diagnostic, without retrying via fork.
++	 */
++	exitstatus = exec_error_status(e);
++	ash_msg("%s: %s", argv[0], errmsg(e, E_EXEC));
++	return NULL;
++}
++
+ static struct job*
+ vforkexec(union node *n, char **argv, const char *path, int idx)
+ {
+@@ -11158,7 +11215,18 @@
+ 			/* No, forking off a child is necessary */
+ 			INTOFF;
+ 			get_tty_state();
+-			jp = vforkexec(cmd, argv, path, cmdentry.u.index);
++			/* Job control hands off the controlling terminal in the
++			 * child; the POSIX spawn API cannot express that. The
++			 * standalone applet path also has shell-specific setup.
++			 */
++			if (
++#if JOBS
++			    jobctl ||
++#endif
++			    (ENABLE_FEATURE_SH_STANDALONE && cmdentry.u.index < -1))
++				jp = vforkexec(cmd, argv, path, cmdentry.u.index);
++			else
++				jp = spawnexec(cmd, argv, path, cmdentry.u.index);
+ 			break;
+ 		}
+ 		/* Testcase: ash -c 'ONE_CMD' will use EV_EXIT for ONE_CMD */

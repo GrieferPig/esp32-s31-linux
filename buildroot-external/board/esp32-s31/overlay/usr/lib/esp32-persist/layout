@@ -1,0 +1,8 @@
+marker .s31-layout-v1
+legacy /upper
+legacy-copy /etc/esp32-conf/overlays.conf /etc/esp32-conf/overlays.conf
+legacy-copy /etc/resolv.conf /etc/resolv.static
+legacy-fstab /etc/fstab
+legacy-seeds /var/lib/seedrng /state/seedrng
+mode /etc/wpa_supplicant.conf 0600
+wpa-path /etc/network/interfaces.d/wlan0

@@ -14,6 +14,13 @@ MMU RV32 Linux running natively on Espressif RISC-V microcontrollers:
 > **WARNING: Experimental**
 > Definitely not something you want for production.
 
+>
+> This review snapshot is not a release. The full P4 shell regression still
+> encounters an instruction-fetch failure in esp-emu across a 64 KiB page
+> boundary; a matching hardware run is not yet available. S31 32 MiB NOR
+> validation used the local OpenSBI review source, not the default released
+> firmware archive. No complete default Buildroot image was validated here.
+
 ## Quick Start
 
 Flash a precompiled image from [Releases](https://github.com/GrieferPig/esp32-s31-linux/releases):
@@ -114,3 +121,25 @@ For permission control, PMP provides permission management for user code. Howeve
 I noticed folks on [Hacker News](https://news.ycombinator.com/item?id=49087499) questioning the use of AI-generated code. For transparency:
 
 - Yes, it is heavily agent-assisted. I understand the esp32 microcontroller architecture to some extent, but I barely know how to port Linux to other RISC-V platforms. What I did is to tell the agent something like "Go implement an IPC transport that uses a shared SRAM buffer and an IPC interrupt doorbell" or "sdmmc uses designware ip, search esp-idf usage and port the existing Linux driver over." An AI agent on its own would never discover S31's bespoke hardware behavior without my guidance, for example, that the register `mcliccfg` has writable bits, despite esp-idf saying otherwise. However I admit that AI assistance is the direct reason why I am able to progress this fast, and I did learn a lot about kernel development during the process.
+
+
+
+### Native NOR image geometry
+
+The **ESP32 NOR image layout** Buildroot menu selects a 16 or 32 MiB
+physical image, the start of the persistent partition, and the root filesystem boundary. The same layout module writes the image and
+its Linux device-tree partition table. Do not flash a raw, unfinalized
+kernel DTB: it does not contain the generated table.
+
+Both native targets keep SPL at `0x002000`, FIT at `0x00e000`, DTB at
+`0x05e000`, the XIP kernel entry at `0x400000`, and the default rootfs at
+`0xa00000`. S31 keeps its radio slot at `0x06e000`; native P4 uses that
+space as part of persist. In a 32 MiB image the upper 16 MiB is a separate
+data partition, not XIP space. Linux only exposes accessible capacity when
+the chip and controller support the required addressing commands. S31 needs
+an OpenSBI that provides the NOR geometry and four-byte command services.
+
+Both NOR drivers expose physical sectors. The persist partition retains
+its existing 8 KiB logical erase groups, regardless of physical sector size.
+Whole-chip reflash or changing the persist offset does not migrate user
+data; keep the same coordinates or back up the partition first.

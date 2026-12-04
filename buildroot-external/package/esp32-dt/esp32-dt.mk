@@ -14,6 +14,10 @@ ESP32_DT_DEPENDENCIES = linux
 # building the Buildroot dtc package.
 ESP32_DT_LIBFDT = $(LINUX_DIR)/scripts/dtc/libfdt
 
+ESP32_DT_OVERLAY_PREFIX = $(call qstrip,$(BR2_PACKAGE_ESP32_DT_OVERLAY_PREFIX))
+# The kernel and userspace package consume the exact same DTBO selection.
+ESP32_DT_OVERLAY_FILES = $(foreach name,$(LINUX_DTSO_NAMES),$(LINUX_ARCH_PATH)/boot/dts/$(name).dtbo)
+
 define ESP32_DT_BUILD_CMDS
 	$(INSTALL) -m 0644 $(LINUX_DIR)/include/uapi/linux/esp32s31-overlay.h $(@D)/esp32s31-overlay.h
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -I$(ESP32_DT_LIBFDT) \
@@ -25,11 +29,8 @@ endef
 define ESP32_DT_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/esp32-dt $(TARGET_DIR)/usr/sbin/esp32-dt
 	$(INSTALL) -D -m 0755 $(@D)/esp32-overlay $(TARGET_DIR)/usr/sbin/esp32-overlay
-	$(if $(filter espressif/esp32p4%,$(call qstrip,$(BR2_LINUX_KERNEL_INTREE_DTS_NAME))),\
-		$(if $(wildcard $(LINUX_DIR)/arch/riscv/boot/dts/espressif/esp32p4-overlay-*.dtbo),\
-			$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/lib/esp32-overlays && \
-			$(INSTALL) -m 0644 $(wildcard $(LINUX_DIR)/arch/riscv/boot/dts/espressif/esp32p4-overlay-*.dtbo) \
-				$(TARGET_DIR)/usr/lib/esp32-overlays/))
+	$(foreach source,$(ESP32_DT_OVERLAY_FILES), \
+		$(INSTALL) -D -m 0644 $(source) $(TARGET_DIR)/usr/lib/esp32-overlays/$(patsubst $(ESP32_DT_OVERLAY_PREFIX)%,%,$(notdir $(source)))$(sep))
 endef
 
 $(eval $(generic-package))

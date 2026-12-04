@@ -1,5 +1,9 @@
 include $(sort $(wildcard $(BR2_EXTERNAL_ESP32_S31_PATH)/toolchain/*/*.mk))
 include $(sort $(wildcard $(BR2_EXTERNAL_ESP32_S31_PATH)/package/*/*.mk))
+export ESP32_FLASH_MIB = $(if $(filter y,$(BR2_ESP32_FLASH_32M)),32,16)
+export ESP32_ROOTFS_OFFSET = $(if $(BR2_ESP32_ROOTFS_OFFSET),$(BR2_ESP32_ROOTFS_OFFSET),0xa00000)
+export ESP32_PERSIST_OFFSET = $(if $(BR2_ESP32_PERSIST_OFFSET),$(BR2_ESP32_PERSIST_OFFSET),0)
+
 
 ifeq ($(BR2_PACKAGE_P4_FIRMWARE),y)
 ifneq ($(BR2_TOOLCHAIN_EXTERNAL_P4),y)

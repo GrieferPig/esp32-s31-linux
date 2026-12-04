@@ -5,7 +5,7 @@ start()
 	grep -qw 's31.radio_autoload=0' /proc/cmdline && return 0
 	if [ ! -d /sys/module/esp32s31_radio ]; then
 		if ! grep -qx okay /proc/device-tree/soc/radio/status 2>/dev/null; then
-			s31-overlay apply radio-combo --volatile || return 1
+			esp32-overlay apply radio-combo --volatile || return 1
 		fi
 		sync
 		[ ! -w /proc/sys/vm/drop_caches ] || echo 3 > /proc/sys/vm/drop_caches

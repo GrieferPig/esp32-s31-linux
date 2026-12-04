@@ -1,34 +1,5 @@
 #!/bin/sh
-# Performance & Storage Options: ZRAM swap and persistent /persist/etc/fstab.extra mounts.
-
-do_zram()
-{
-	local action="$1" sys="${ESP32_CONFIG_SYS_DIR:-$CONFIG_ROOT/sys}"
-	cap_zram || { warn 'zram0 is not available in this image.'; return 1; }
-	[ -z "$CONFIG_ROOT" ] || { warn 'zram operations require a live system.'; return 1; }
-	case "$action" in
-		enable)
-			swapon /dev/zram0 2>/dev/null && return 0
-			if [ "$(cat "$sys/block/zram0/disksize" 2>/dev/null || echo 0)" = 0 ]; then
-				echo 8M >"$sys/block/zram0/disksize" || return 1
-				mkswap /dev/zram0 >/dev/null || return 1
-			fi
-			swapon /dev/zram0 ;;
-		disable)
-			swapoff /dev/zram0 ;;
-		size)
-			local mb="${2:-8}"
-			case "$mb" in ''|*[!0-9]*) warn 'Size must be integer MiB.'; return 1 ;; esac
-			[ "$mb" -ge 1 ] && [ "$mb" -le 64 ] || { warn 'Size must be 1..64 MiB.'; return 1; }
-			swapoff /dev/zram0 2>/dev/null || :
-			echo 1 >"$sys/block/zram0/reset" || return 1
-			echo "${mb}M" >"$sys/block/zram0/disksize" || return 1
-			mkswap /dev/zram0 >/dev/null && swapon /dev/zram0 ;;
-		*)
-			warn 'Usage: do_zram enable|disable|size MB'
-			return 2 ;;
-	esac
-}
+# Manage persistent /persist/etc/fstab.extra mounts.
 
 do_fstab_add()
 {
@@ -93,29 +64,5 @@ fstab_menu()
 
 storage_menu()
 {
-	local choice swap_state
-	while :; do
-		set --
-		if cap_zram; then
-			swap_state="$(grep -q '/dev/zram0' "${ESP32_CONFIG_PROC_DIR:-$CONFIG_ROOT/proc}/swaps" 2>/dev/null && printf Active || printf Inactive)"
-			set -- "$@" P1 "ZRAM Swap    Configure compressed RAM swap ($swap_state)"
-		fi
-		set -- "$@" P2 'Extra Mounts Configure persistent fstab.extra mounts'
-		choice="$(ui_menu 'Performance & Storage' "Configure memory and storage:${UI_NOTICE:+\n$UI_NOTICE}" Back "$@")" || return 0
-		UI_NOTICE=''
-		case "$choice" in
-			P1)
-				choice="$(ui_menu 'ZRAM Swap' 'Manage zram0 swap:' Back \
-					enable 'Enable zram0 swap' \
-					disable 'Disable zram0 swap' \
-					size4 'Resize zram0 to 4 MiB' \
-					size8 'Resize zram0 to 8 MiB' \
-					size16 'Resize zram0 to 16 MiB')" || continue
-				case "$choice" in
-					enable|disable) ui_run_action 'ZRAM Swap' "Running $choice..." "ZRAM swap ${choice}d." do_zram "$choice" ;;
-					size*) ui_run_action 'ZRAM Swap' 'Resizing zram0...' "ZRAM resized to ${choice#size} MiB." do_zram size "${choice#size}" ;;
-				esac ;;
-			P2) fstab_menu ;;
-		esac
-	done
+	fstab_menu
 }

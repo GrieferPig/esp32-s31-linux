@@ -30,7 +30,7 @@ usb_mode_available()
 {
 	local mode="$1"
 	[ "$mode" = host ] && return 0
-	interface_feature usb_gadget && have s31-overlay && have mount || return 1
+	interface_feature usb_gadget && have esp32-overlay && have mount || return 1
 	case "$mode" in
 		serial) interface_feature usb_acm ;;
 		network) interface_feature usb_ecm && have ip ;;
@@ -67,7 +67,7 @@ usb_host_busy()
 
 usb_overlay_active()
 {
-	s31-overlay status 2>/dev/null | grep -q '^active: usb-device '
+	esp32-overlay status 2>/dev/null | grep -q '^active: usb-device '
 }
 
 usb_stop()
@@ -135,8 +135,8 @@ usb_create_gadget()
 		printf '06:31:%s\n' "$tailmac" >"$gadget/functions/$function/host_addr" || return 1
 	fi
 	ln -s "$gadget/functions/$function" "$gadget/configs/c.1/$function" || return 1
-	# s31-overlay re-probes DWC2 so the new dr_mode takes effect.
-	usb_overlay_active || s31-overlay apply usb-device --volatile || return 1
+	# esp32-overlay re-probes DWC2 so the new dr_mode takes effect.
+	usb_overlay_active || esp32-overlay apply usb-device --volatile || return 1
 	count=0
 	while [ "$count" -lt 30 ]; do
 		for candidate in "$(usb_sys class/udc)"/*; do
@@ -182,13 +182,13 @@ usb_apply_config()
 	mkdir -p "$RUN_DIR" || return 1
 	usb_stop || return 1
 	if [ "$mode" = host ]; then
-		if usb_overlay_active; then s31-overlay remove usb-device --volatile || return 1; fi
+		if usb_overlay_active; then esp32-overlay remove usb-device --volatile || return 1; fi
 		printf 'host\n' >"$RUN_DIR/usb.mode"
 		return $?
 	fi
 	if ! usb_create_gadget "$file"; then
 		usb_stop || usb_error 'USB setup cleanup failed.'
-		if usb_overlay_active; then s31-overlay remove usb-device --volatile || usb_error 'Could not restore USB host mode.'; fi
+		if usb_overlay_active; then esp32-overlay remove usb-device --volatile || usb_error 'Could not restore USB host mode.'; fi
 		return 1
 	fi
 	return 0

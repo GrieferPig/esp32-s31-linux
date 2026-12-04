@@ -2,25 +2,9 @@
 
 interface_available()
 {
-	case "$1" in
-		uart1|uart2|uart3) interface_feature uart ;;
-		uart3-dma) interface_feature uart && interface_feature uart_dma && interface_feature ahb_gdma ;;
-		i2c0|i2c1) interface_feature i2c ;;
-		gpspi2|gpspi3) interface_feature spi ;;
-		gpspi2-target|gpspi3-target) interface_feature spi && interface_feature spi_target ;;
-		sdmmc0|sdmmc1|sdmmc-dual|sdmmc-uhs) interface_feature mmc ;;
-		i2s0|i2s1) interface_feature sound ;;
-		gmac) interface_feature ethernet ;;
-		twai0|twai1) interface_feature can ;;
-		pwm-counter) interface_feature ledc && interface_feature mcpwm && interface_feature sdm && interface_feature counter ;;
-		analog) interface_feature adc && interface_feature dac && interface_feature touch && interface_feature comparator && interface_feature hwmon ;;
-		lp) interface_feature lp ;;
-		timers) interface_feature system_timers && interface_feature gptimer ;;
-		watchdogs) interface_feature watchdog ;;
-		gdma) interface_feature ahb_gdma ;;
-		# Shared radio profiles and USB role are configured by their own pages.
-		*) return 1 ;;
-	esac
+	local profile="${ESP32_OVERLAY_PLATFORM:-$CONFIG_ROOT/usr/lib/esp32-overlays/platform}"
+	[ -r "$profile" ] || return 1
+	awk -v name="$1" '$1 == "managed" && $2 == name { hidden=1 } END { exit hidden }' "$profile"
 }
 
 interface_label()
@@ -78,7 +62,7 @@ interface_apply_draft()
 {
 	local name="$1" enabled="$2" file="$3" kind key value choices tab
 	if [ "$enabled" = 0 ]; then
-		s31-overlay remove "$name"
+		esp32-overlay remove "$name"
 		return
 	fi
 	set -- "$name"
@@ -92,7 +76,7 @@ interface_apply_draft()
 				set -- "$@" "$key=$value" ;;
 		esac
 	done <"$file"
-	s31-overlay apply "$@"
+	esp32-overlay apply "$@"
 }
 
 interface_values_match()
@@ -131,7 +115,7 @@ interface_commit_draft()
 	local name="$1" enabled="$2" draft="$3" metadata="${3}.latest" active saved known runtime_same=0
 	# Re-read at commit time: another configuration command may have changed the
 	# interface while this page was open.
-	s31-overlay describe "$name" >"$metadata" || return 1
+	esp32-overlay describe "$name" >"$metadata" || return 1
 	active="$(awk -F '\t' '$1=="active" {print $2}' "$metadata")"
 	saved="$(awk -F '\t' '$1=="saved" {print $2}' "$metadata")"
 	known="$(awk -F '\t' '$1=="current_known" {print $2}' "$metadata")"
@@ -155,10 +139,10 @@ interface_commit_draft()
 interface_edit()
 {
 	local name="$1" directory metadata draft active saved known enabled title state choice
-	local kind key value choices row selected label tab pins output saved_value
+	local kind key value choices row selected label tab pins output saved_value resources
 	directory="$(mktemp -d "$RUN_DIR/interface.XXXXXX")" || return 1
 	metadata="$directory/metadata"; draft="$directory/draft"
-	if ! s31-overlay describe "$name" >"$metadata" 2>"$directory/error"; then
+	if ! esp32-overlay describe "$name" >"$metadata" 2>"$directory/error"; then
 		ui_error "$(cat "$directory/error")"
 		rm -rf "$directory"
 		return 1
@@ -176,6 +160,7 @@ interface_edit()
 	[ "$saved" = 0 ] || enabled=1
 	title="$(interface_label "$name")"
 	pins="$(awk -F '\t' '$1=="fixed_gpio" {printf "%s%s",sep,$2; sep=", "}' "$metadata")"
+	resources="$(awk -F '\t' '$1=="resources" {print $2}' "$metadata")"
 	tab="$(printf '\t')"
 	while :; do
 		case "$active" in 1) state='Current: enabled' ;; *) state='Current: disabled' ;; esac
@@ -184,6 +169,7 @@ interface_edit()
 			state="$state\nCurrent pin values are unavailable. Disable this interface before choosing a new configuration."
 		fi
 		[ -z "$pins" ] || state="$state\nFixed wiring: GPIO $pins"
+		[ -z "$resources" ] || state="$state\nExclusive resources: $resources"
 		state="$state\nEdit settings, then choose Save and apply. Back discards this draft."
 		[ "$enabled" != 0 ] || state="$state\nSaving Disabled removes this interface's saved settings."
 		case "$enabled" in 1) label=Enabled ;; *) label=Disabled ;; esac
@@ -246,28 +232,4 @@ ROW
 		esac
 	done
 	rm -rf "$directory"
-}
-
-interfaces_menu()
-{
-	local profiles current choice name label status query_status
-	profiles="$(mktemp "$RUN_DIR/interfaces.XXXXXX")" || return 1
-	while :; do
-		s31-overlay list >"$profiles" 2>/dev/null || :
-		current="$(s31-overlay status 2>/dev/null)"; query_status=$?
-		current="$(printf '%s\n' "$current" | sed -n 's/^active: \([^ ]*\).*/\1/p')"
-		set -- usb 'USB - host, serial or network'
-		while IFS= read -r name; do
-			interface_available "$name" || continue
-			label="$(interface_label "$name")"; status=Disabled
-			if [ "$query_status" -ne 0 ]; then status=Unavailable
-			elif printf '%s\n' "$current" | grep -qx "$name"; then status=Enabled; fi
-			set -- "$@" "$name" "$label - $status"
-		done <"$profiles"
-		choice="$(ui_dialog --stdout --title Interfaces --cancel-label Back --menu \
-			"Choose an interface to edit its settings. Only interfaces supported by this image are shown.${UI_NOTICE:+\n$UI_NOTICE}" 21 78 13 "$@")" || break
-		UI_NOTICE=''
-		case "$choice" in usb) usb_menu ;; *) interface_available "$choice" && interface_edit "$choice" ;; esac
-	done
-	rm -f "$profiles"
 }

@@ -15,13 +15,19 @@ from elftools.elf.elffile import ELFFile
 from pathlib import Path
 import re
 import struct
+import sys
 import subprocess
 import zlib
 
 MAGIC = 0x58313353  # S31X
-BASE = 0xBE06E000
+# The executable radio alias is a kernel/firmware ABI, but the slot
+# offset and length are part of the generated NOR layout.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "esp32-common"))
+from flash_layout import RADIO_OFFSET, S31_PERSIST_OFFSET  # noqa: E402
+
+BASE = 0xBE000000 + RADIO_OFFSET
 HEADER_SIZE = 4096
-SLOT_SIZE = 0x1C0000
+SLOT_SIZE = S31_PERSIST_OFFSET - RADIO_OFFSET
 RAM_SIZE = 40960
 # Leave a gap after the 4 MiB flash vmalloc reservation and its guard page.
 WIFI_IRAM_BASE = 0xBE420000

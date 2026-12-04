@@ -234,11 +234,6 @@ cap_radio()
 	[ "$SOC" = s31 ] && [ -x "$CONFIG_ROOT/etc/init.d/S00s31-radio" ]
 }
 
-cap_s31_overlay()
-{
-	[ "$SOC" = s31 ] && have s31-overlay
-}
-
 cap_usb_gadget()
 {
 	[ "$SOC" = s31 ] && interface_feature usb_gadget
@@ -272,10 +267,4 @@ cap_network()
 cap_userapp()
 {
 	[ -x "$CONFIG_ROOT/etc/init.d/S95userapp" ]
-}
-
-cap_zram()
-{
-	local sys="${ESP32_CONFIG_SYS_DIR:-$CONFIG_ROOT/sys}"
-	[ -b "$CONFIG_ROOT/dev/zram0" ] || [ -d "$sys/block/zram0" ]
 }

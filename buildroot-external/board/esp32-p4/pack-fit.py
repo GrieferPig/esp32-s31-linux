@@ -7,9 +7,17 @@ No IDF loader/app is installed. No flash device or network is accessed.
 import argparse
 import hashlib
 import struct
+import sys
 import subprocess
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "esp32-common"))
+from flash_layout import (  # noqa: E402
+    DTB_OFFSET, FIT_OFFSET, KERNEL_OFFSET, Layout, P4_UBOOT_OFFSET,
+    RADIO_OFFSET, ROOTFS_OFFSET, SPL_OFFSET, XIP_BASE, spl_for_capacity, update_dtb,
+    write_flash_image,
+)
 
 
 def run(*cmd):
@@ -22,24 +30,36 @@ for key in ("spl", "uboot", "linux", "dtb", "out"):
 p.add_argument("--native-mmu", action="store_true")
 p.add_argument("--mkimage", default="mkimage")
 p.add_argument("--rootfs", required=True, type=Path)
+p.add_argument("--flash-mib", type=lambda value: int(value, 0))
+p.add_argument("--persist-offset", type=lambda value: int(value, 0))
+p.add_argument("--rootfs-offset", type=lambda value: int(value, 0))
 a = p.parse_args()
 out = a.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
-fit_off, capacity = 0xF0000, 16 << 20
+try:
+    layout = Layout.from_options("p4", a.flash_mib, a.persist_offset, a.rootfs_offset)
+except ValueError as ex:
+    p.error(str(ex))
 uboot_dest = 0x4FF40000
 spl_entry = 0x4FF6B000
-devices = [
-    ("uboot", a.uboot, "standalone", "u-boot", 0x100000, uboot_dest, 0x2B000),
-    ("linux", a.linux, "kernel", "linux", 0x200000, 0x40200000, 0x900000),
-    ("dtb", a.dtb, "flat_dt", "linux", 0xB00000, 0x40B00000, 0x10000),
-]
+if a.native_mmu:
+    fit_off, uboot_off, dtb_off = FIT_OFFSET, P4_UBOOT_OFFSET, DTB_OFFSET
+    kernel_off, rootfs_off, rootfs_size = KERNEL_OFFSET, layout.rootfs, layout.rootfs_size
+    kernel_limit = rootfs_off - kernel_off
+else:
+    if layout.persist != RADIO_OFFSET or layout.rootfs != ROOTFS_OFFSET:
+        p.error("custom partition offsets require native P4 MMU")
+    # The legacy NOMMU firmware bundle retains its existing coordinates.
+    fit_off, uboot_off, dtb_off = 0xF0000, 0x100000, 0xB00000
+    kernel_off, rootfs_off, rootfs_size = 0x200000, 0xC00000, 0x300000
+    kernel_limit = dtb_off - kernel_off
 spl = a.spl.read_bytes()
 if len(spl) > 32:
     chip_id, _, min_rev, max_rev = struct.unpack_from("<HBHH", spl, 12)
 else:
     chip_id, min_rev, max_rev = 0, 0, 0
 if not (
-    32 < len(spl) <= fit_off - 0x2000
+    32 < len(spl) <= fit_off - SPL_OFFSET
     and spl[:2] == b"\xe9\x01"
     and struct.unpack_from("<I", spl, 4)[0] == spl_entry
     and chip_id == 0x12
@@ -50,10 +70,12 @@ if not (
 addr, n = struct.unpack_from("<II", spl, 24)
 if addr != spl_entry or not 0 < n < 0xB000 or n > len(spl) - 33:
     p.error("SPL segment lies outside its reserved SRAM or ESP image")
-rootfs_off = 0xB10000 if a.native_mmu else 0xC00000
-persist_off = 0xE80000 if a.native_mmu else 0xF00000
+try:
+    spl = spl_for_capacity(spl, layout.image_size)
+except ValueError as ex:
+    p.error(str(ex))
 rootfs = a.rootfs.read_bytes()
-if not 96 <= len(rootfs) <= persist_off - rootfs_off:
+if not 96 <= len(rootfs) <= rootfs_size:
     p.error("root filesystem does not fit the selected flash layout")
 if a.native_mmu:
     if rootfs[:4] != struct.pack("<I", 0x28CD3D45):
@@ -67,6 +89,19 @@ else:
         p.error("invalid SquashFS bytes-used field")
 with tempfile.TemporaryDirectory(dir=out) as td:
     t = Path(td)
+    dtb = t / "board.dtb"
+    dtb.write_bytes(a.dtb.read_bytes())
+    if a.native_mmu:
+        try:
+            update_dtb(dtb, layout)
+        except (ValueError, subprocess.CalledProcessError) as ex:
+            p.error(str(ex))
+    devices = [
+        ("uboot", a.uboot, "standalone", "u-boot", uboot_off, uboot_dest, 0x2B000),
+        ("linux", a.linux, "kernel", "linux", kernel_off,
+         XIP_BASE + kernel_off, kernel_limit),
+        ("dtb", dtb, "flat_dt", "linux", dtb_off, XIP_BASE + dtb_off, 0x10000),
+    ]
     nodes = []
     stored = {}
     for name, path, kind, osname, off, dest, limit in devices:
@@ -138,19 +173,19 @@ with tempfile.TemporaryDirectory(dir=out) as td:
             f"{off - fit_off:x}",
         )
     header = hdr.read_bytes()
-    if len(header) > 65536:
+    if len(header) > uboot_off - fit_off:
         raise ValueError("oversized FIT header")
     end = max(off + len(stored[name]) for name, _, _, _, off, _, _ in devices)
     fit = bytearray(b"\xff" * (end - fit_off))
     fit[: len(header)] = header
-    flash = bytearray(b"\xff" * capacity)
-    flash[0x2000 : 0x2000 + len(spl)] = spl
     for name, _, _, _, off, _, _ in devices:
         payload = stored[name]
         fit[off - fit_off : off - fit_off + len(payload)] = payload
-    flash[fit_off:end] = fit
-    flash[rootfs_off : rootfs_off + len(rootfs)] = rootfs
     (out / "p4-fit-header.dtb").write_bytes(header)
     (out / "p4-fit-linux.bin").write_bytes(stored["linux"])
     (out / "p4.itb").write_bytes(fit)
-    (out / "p4_full_flash.bin").write_bytes(flash)
+    write_flash_image(out / "p4_full_flash.bin", layout.image_size, (
+        (SPL_OFFSET, spl, fit_off),
+        (fit_off, fit, rootfs_off),
+        (rootfs_off, rootfs, rootfs_off + rootfs_size),
+    ))

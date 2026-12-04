@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+. /usr/lib/esp32-persist/init.sh
+
+case "${1:-}" in
+start)
+	persist_start /persist /usr/lib/esp32-persist /usr/share/zoneinfo /run
+	esp32-overlay replay ;;
+
+stop) ;;
+*) echo "Usage: $0 {start|stop}" >&2; exit 2 ;;
+esac

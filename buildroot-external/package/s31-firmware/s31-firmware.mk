@@ -10,7 +10,7 @@ S31_FIRMWARE_REDISTRIBUTE = NO
 S31_FIRMWARE_INSTALL_IMAGES = YES
 S31_FIRMWARE_STRIP_COMPONENTS = 0
 # Host tools used by the board post-image hook.
-S31_FIRMWARE_DEPENDENCIES = host-python3 host-python-pyelftools host-genimage
+S31_FIRMWARE_DEPENDENCIES = host-python3 host-python-pyelftools host-dtc
 S31_FIRMWARE_PAYLOAD = $(S31_FIRMWARE_DIR)
 
 define S31_FIRMWARE_WRITE_HASH

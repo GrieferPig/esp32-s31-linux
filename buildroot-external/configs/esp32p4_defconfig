@@ -13,7 +13,7 @@ BR2_TOOLCHAIN_EXTERNAL_DOWNLOAD=y
 BR2_STATIC_LIBS=y
 BR2_OPTIMIZE_S=y
 BR2_TARGET_OPTIMIZATION="-Os -fPIE -march=rv32imac_zicsr_zifencei -mabi=ilp32"
-BR2_TARGET_LDFLAGS="-static-pie -Wl,-z,max-page-size=0x10000 -Wl,-z,common-page-size=0x10000 -Wl,-z,norelro -Wl,-T,$(BR2_EXTERNAL_ESP32_S31_PATH)/board/esp32-p4/p4-xip-pie.lds"
+BR2_TARGET_LDFLAGS="-static-pie -Wl,-z,max-page-size=0x10000 -Wl,-z,common-page-size=0x10000"
 BR2_TARGET_GENERIC_HOSTNAME="esp32-p4"
 BR2_TARGET_GENERIC_ISSUE="ESP32-P4 Native Linux MMU (Shared PSRAM Remapper + Per-Hart PMP)"
 BR2_TARGET_TZ_INFO=y
@@ -36,21 +36,22 @@ BR2_PACKAGE_BUSYBOX_SHOW_OTHERS=y
 BR2_PACKAGE_DIALOG=y
 BR2_PACKAGE_IFUPDOWN_SCRIPTS=y
 BR2_PACKAGE_ESP32_DT=y
+BR2_PACKAGE_ESP32_DT_OVERLAY_PREFIX="esp32p4-overlay-"
 # BR2_PACKAGE_ESP_SIMD is not set
-# BR2_PACKAGE_S31_TOOLS is not set
 BR2_TARGET_ROOTFS_CRAMFS=y
-BR2_TARGET_ROOTFS_CRAMFS_XIP=y
 # BR2_TARGET_ROOTFS_TAR is not set
 BR2_LINUX_KERNEL=y
 BR2_LINUX_KERNEL_CUSTOM_GIT=y
 BR2_LINUX_KERNEL_CUSTOM_REPO_URL="https://github.com/GrieferPig/linux-esp32-s31.git"
-BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION="799617c53d3607b85059afc51cc4fc2b4f50eb4e"
+BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION="ee6516a3ec53ed6d9c3a2ec298233fefa23d5c8d"
 BR2_LINUX_KERNEL_USE_DEFCONFIG=y
 BR2_LINUX_KERNEL_DEFCONFIG="esp32p4_mmu"
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_ESP32_S31_PATH)/board/esp32-common/linux-no-zram.config"
 BR2_LINUX_KERNEL_IMAGE_TARGET_CUSTOM=y
 BR2_LINUX_KERNEL_IMAGE_TARGET_NAME="xipImage"
 BR2_LINUX_KERNEL_DTS_SUPPORT=y
 BR2_LINUX_KERNEL_INTREE_DTS_NAME="espressif/esp32p4-generic-mmu espressif/esp32p4-waveshare-wifi6-dev-kit-mmu"
+BR2_LINUX_KERNEL_INTREE_DTSO_NAMES="espressif/esp32p4-overlay-framebuffer espressif/esp32p4-overlay-gpspi2 espressif/esp32p4-overlay-gpspi3 espressif/esp32p4-overlay-i2c0 espressif/esp32p4-overlay-i2s1 espressif/esp32p4-overlay-i2s2 espressif/esp32p4-overlay-lp-i2c espressif/esp32p4-overlay-lp-spi espressif/esp32p4-overlay-lp-uart espressif/esp32p4-overlay-parlio espressif/esp32p4-overlay-timers espressif/esp32p4-overlay-twai0 espressif/esp32p4-overlay-twai1 espressif/esp32p4-overlay-twai2 espressif/esp32p4-overlay-uart1 espressif/esp32p4-overlay-uart2 espressif/esp32p4-overlay-uart3 espressif/esp32p4-overlay-uart4 espressif/esp32p4-overlay-watchdogs"
 BR2_PACKAGE_P4_FIRMWARE=y
 BR2_PACKAGE_HOST_UBOOT_TOOLS=y
 BR2_PACKAGE_HOST_UBOOT_TOOLS_FIT_SUPPORT=y
