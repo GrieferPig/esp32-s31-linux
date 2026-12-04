@@ -3,7 +3,7 @@
 MMU RV32 Linux running natively on Espressif RISC-V microcontrollers:
 
 - **ESP32-S31**: Tested on `ESP32-S31-WROOM-3 E1H16R16V` (ESP32-S31 Coreboard / Korvo)
-- **ESP32-P4**: Tested on `ESP32-P4NRW32 (rev 1.3)` (Waveshare ESP32-P4-WIFI6-DEV-KIT)
+- **ESP32-P4**: Tested on `ESP32-P4NRW32 (rev 1.3)` (Waveshare ESP32-P4-WIFI6-DEV-KIT) (Yes, it's *technically* [MMU Linux](#mmu-flavored-mmu))
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/GrieferPig/esp32-s31-linux-docs/main/bootlog.png"
@@ -17,6 +17,8 @@ MMU RV32 Linux running natively on Espressif RISC-V microcontrollers:
 ## Quick Start
 
 Flash a precompiled image from [Releases](https://github.com/GrieferPig/esp32-s31-linux/releases):
+
+> 12/3/26: The latest images are listed as pre-releases since there's some optimization works to be done.  
 
 - **ESP32-S31**: `s31-generic_full_flash.bin`, `s31-coreboard_full_flash.bin`, `s31-korvo_full_flash.bin`
 - **ESP32-P4**: `p4-generic_full_flash.bin`, `p4-waveshare-wifi6-dev-kit_full_flash.bin`
@@ -34,7 +36,9 @@ For more info, visit the [get started guide](https://grieferpig.github.io/esp32-
 
 ## Documentation
 
-[Over here](https://grieferpig.github.io/esp32-s31-linux-docs/en/get-started/)
+~[Over here](https://grieferpig.github.io/esp32-s31-linux-docs/en/get-started/)~
+
+> Note: Outdated, updates pending.
 
 ## Porting progress
 
@@ -45,9 +49,9 @@ For a detailed overview of the porting progress, refer to [the support matrix](h
 | Status | Meaning |
 |---|---|
 | 🟢 Stable | Fully supported and tested |
-| 🟡 Experimental | Supported and mostly working; may have limitations or require further testing |
-| 🟠 WIP | Driver exists, but full functionality is work in progress |
-| 🔴 Unsupported | Not implemented or supported |
+| 🟡 Experimental | Supported and mostly working |
+| 🟠 WIP | Driver exists, features not complete |
+| 🔴 Unsupported | Not implemented |
 | ⚫ N/A | Lacks relevant peripheral |
 
 ### System
@@ -55,14 +59,11 @@ For a detailed overview of the porting progress, refer to [the support matrix](h
 | Feature | ESP32-S31 | ESP32-P4 |
 |---|---|---|
 | Linux 6.18 | 🟢 Stable | 🟡 Experimental |
-| MMU | 🟢 Stable (Sv32) | 🟡 Experimental [(MMU-Flavored MMU*)](#mmu-flavored-mmu) |
+| MMU | 🟢 Stable (Sv32) | 🟡 Experimental [(MMU-Flavored MMU)](#mmu-flavored-mmu) |
 | Dual-core SMP | 🟢 Stable | 🟡 Experimental |
 | Root filesystem | 🟢 Stable | 🟡 Experimental |
-| Loadable kernel modules | 🟢 Stable | 🟡 Experimental |
 | LP firmware and mailbox | 🟡 Experimental | 🔴 Unsupported |
 | Power management | 🟠 WIP | 🔴 Unsupported |
-
-> \* see FAQ
 
 ### Radio
 
