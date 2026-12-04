@@ -8,7 +8,7 @@ LINUX_MAKE_FLAGS += INSTALL_MOD_STRIP=1
 LINUX_MAKE_FLAGS += CFLAGS_esp32p4-dsi.o=-I$(LINUX_DIR)/drivers/video/fbdev
 endif
 
-# Keep GCC's static-PIE startup files for the P4 MMU root filesystem.
+# Keep GCC's static-PIE startup files for the P4 root filesystem.
 ifeq ($(BR2_TOOLCHAIN_EXTERNAL_P4),y)
 TARGET_CFLAGS := $(filter-out -static,$(TARGET_CFLAGS)) -fPIE
 TARGET_CXXFLAGS := $(filter-out -static,$(TARGET_CXXFLAGS)) -fPIE

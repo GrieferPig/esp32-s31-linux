@@ -55,7 +55,7 @@ rootfs = a.rootfs.read_bytes()
 if not 96 <= len(rootfs) <= persist_off - rootfs_off:
     p.error("root filesystem does not fit the selected flash layout")
 if rootfs[:4] != struct.pack("<I", 0x28CD3D45):
-    p.error("expected a little-endian CramFS image for the MMU kernel")
+    p.error("expected a little-endian CramFS image")
 if not 96 <= struct.unpack_from("<I", rootfs, 4)[0] <= len(rootfs):
     p.error("invalid CramFS size field")
 with tempfile.TemporaryDirectory(dir=out) as td:
@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory(dir=out) as td:
 
     its = t / "p4.its"
     its.write_text(
-        '/dts-v1/; / { description = "ESP32-P4 universal native MMU Linux"; '
+        '/dts-v1/; / { description = "ESP32-P4 Linux"; '
         "#address-cells = <1>; images {\n"
         + "\n".join(nodes)
         + '\n}; configurations { default = "p4"; p4 { firmware = "uboot"; '
