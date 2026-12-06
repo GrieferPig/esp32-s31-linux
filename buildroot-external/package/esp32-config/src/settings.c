@@ -143,27 +143,39 @@ char *config_read(const char *path, size_t max)
 int config_exec(char *const args[])
 {
 	pid_t pid;
-	int status, rc;
+	int status, rc, count = 0;
+	char **dup_args;
 
-#ifdef ESP32_CONFIG_NOMMU
-	rc = posix_spawnp(&pid, args[0], NULL, NULL, args, environ);
+	if (!args || !args[0])
+		return 1;
+	while (args[count])
+		count++;
+	/*
+	 * Copy argv strings off flash .rodata onto the heap: on P4 CramFS XIP,
+	 * strnlen_user(MAX_ARG_STRLEN) probes 2 MiB via access_ok(), which
+	 * rejects .rodata pointers within 2 MiB of P4_MMU_FLASH_XIP_END.
+	 */
+	dup_args = calloc((size_t)count + 1, sizeof(*dup_args));
+	if (!dup_args)
+		return 1;
+	for (int i = 0; i < count; i++) {
+		dup_args[i] = strdup(args[i]);
+		if (!dup_args[i]) {
+			while (--i >= 0)
+				free(dup_args[i]);
+			free(dup_args);
+			return 1;
+		}
+	}
+
+	rc = posix_spawnp(&pid, dup_args[0], NULL, NULL, dup_args, environ);
+	for (int i = 0; i < count; i++)
+		free(dup_args[i]);
+	free(dup_args);
 	if (rc) {
 		fprintf(stderr, "esp32-config: %s: %s\n", args[0], strerror(rc));
-		return 1;
+		return rc == ENOENT ? 127 : 126;
 	}
-#else
-	pid = fork();
-	if (pid < 0) {
-		fprintf(stderr, "esp32-config: fork for %s: %s\n", args[0], strerror(errno));
-		return 1;
-	}
-	if (!pid) {
-		execvp(args[0], args);
-		rc = errno;
-		dprintf(STDERR_FILENO, "esp32-config: exec %s: %s\n", args[0], strerror(rc));
-		_exit(rc == ENOENT ? 127 : 126);
-	}
-#endif
 	do {
 		rc = waitpid(pid, &status, 0);
 	} while (rc < 0 && errno == EINTR);
