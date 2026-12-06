@@ -1,14 +1,8 @@
 #!/bin/sh
 
-libdir="${ESP32_CONFIG_LIB_DIR:-/usr/lib/esp32-config}"
-. "$libdir/common.sh"
-. "$libdir/usb.sh"
-
-prepare_runtime || exit 1
-
 case "${1:-}" in
-    start) usb_apply ;;
-    stop) usb_stop ;;
-    restart) usb_stop && usb_apply ;;
+    start) exec /usr/sbin/esp32-config usb apply ;;
+    stop) exec /usr/sbin/esp32-config usb stop ;;
+    restart) /usr/sbin/esp32-config usb stop && exec /usr/sbin/esp32-config usb apply ;;
     *) echo "Usage: $0 {start|stop|restart}" >&2; exit 2 ;;
 esac

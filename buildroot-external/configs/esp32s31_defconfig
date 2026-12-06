@@ -32,8 +32,8 @@ BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_ESP32_S31_PATH)/board/esp32-common/overlay $(
 BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_ESP32_S31_PATH)/board/esp32-s31/post-build.sh"
 BR2_ROOTFS_POST_FAKEROOT_SCRIPT="$(BR2_EXTERNAL_ESP32_S31_PATH)/board/esp32-s31/post-fakeroot.sh"
 BR2_PACKAGE_BUSYBOX_SHOW_OTHERS=y
-# esp32-config intentionally requires the ncurses dialog frontend.
-BR2_PACKAGE_DIALOG=y
+# esp32-config embeds libdialog directly and does not ship the dialog CLI.
+# BR2_PACKAGE_DIALOG is not set
 # Use the standard Linux userspace control planes for the native cfg80211,
 # Bluetooth HCI and GPIO character-device drivers.
 BR2_PACKAGE_IFUPDOWN_SCRIPTS=y
@@ -72,7 +72,8 @@ BR2_PACKAGE_IW=y
 BR2_PACKAGE_DTC=y
 BR2_PACKAGE_ESP_SIMD=y
 BR2_PACKAGE_ESP32_DT=y
-BR2_PACKAGE_S31_TOOLS=y
+BR2_PACKAGE_ESP32_DT_OVERLAY_PREFIX="esp32s31-overlay-"
+BR2_PACKAGE_ESP32_CONFIG=y
 BR2_PACKAGE_WPAN_TOOLS=y
 BR2_PACKAGE_BTSTACK_S31=y
 BR2_TARGET_ROOTFS_SQUASHFS=y

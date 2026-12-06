@@ -1,0 +1,10 @@
+device /dev/s31-overlay
+gpio 0 25
+gpio 35 40
+gpio 42 57
+gpio 60 61
+reprobe usb-device dwc2 20300000.usb
+managed radio-wifi
+managed radio-bluetooth
+managed radio-combo
+managed usb-device

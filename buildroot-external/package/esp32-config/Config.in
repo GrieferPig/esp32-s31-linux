@@ -1,0 +1,10 @@
+config BR2_PACKAGE_ESP32_CONFIG
+	bool "esp32-config"
+	depends on BR2_LINUX_KERNEL
+	select BR2_PACKAGE_ESP32_DT
+	select BR2_PACKAGE_NCURSES if BR2_USE_MMU
+	help
+	  Integrated C configuration tool providing esp32-config, esp32-dt,
+	  esp32-overlay, s31-overlay and S31 USB role setup in one binary.
+	  MMU systems use the in-process libdialog menu; NOMMU systems use
+	  the C text menu.

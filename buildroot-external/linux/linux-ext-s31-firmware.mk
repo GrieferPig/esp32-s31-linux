@@ -28,14 +28,6 @@ define S31_COMPRESS_RADIO_MODULE
 endef
 LINUX_POST_INSTALL_TARGET_HOOKS += S31_COMPRESS_RADIO_MODULE
 
-define S31_INSTALL_DT_OVERLAYS
-	$(foreach dtso,$(LINUX_DTSO_NAMES), \
-		$(INSTALL) -D -m 0644 $(LINUX_ARCH_PATH)/boot/dts/$(dtso).dtbo \
-			$(TARGET_DIR)/usr/lib/s31-overlays/$(notdir $(dtso)).dtbo
-	)
-endef
-LINUX_POST_INSTALL_TARGET_HOOKS += S31_INSTALL_DT_OVERLAYS
-
 export S31_GENIMAGE_SCRIPT = $(TOPDIR)/support/scripts/genimage.sh
 export S31_KERNEL_CONFIG = $(LINUX_DIR)/.config
 export S31_LINUX_DIR = $(LINUX_DIR)
