@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-2-Clause
-P4_FIRMWARE_VERSION = universal-d276b593ee09
+P4_FIRMWARE_VERSION = universal-22ecc5af0837
 P4_FIRMWARE_SITE = file://$(BR2_EXTERNAL_ESP32_S31_PATH)/../firmware-inputs
 P4_FIRMWARE_SITE_METHOD = file
 P4_FIRMWARE_SOURCE = p4-firmware-inputs.tar
