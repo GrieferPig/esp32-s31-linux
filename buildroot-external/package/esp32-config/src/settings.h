@@ -19,6 +19,8 @@ int config_wifi(int argc, char **argv);
 bool config_usb_feature(const char *key);
 int config_usb(int argc, char **argv);
 int config_soc(void);
+bool config_perf_status(bool *saved, bool *live);
+int config_perf(int argc, char **argv);
 int config_dispatch(int argc, char **argv);
 int config_menu(const char *section);
 #endif

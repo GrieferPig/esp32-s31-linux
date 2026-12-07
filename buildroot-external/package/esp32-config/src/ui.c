@@ -79,6 +79,7 @@ static const struct item storage_items[] = {
 };
 
 static const struct item advanced_items[] = {
+	{"performance", "Performance"},
 	{"status", "System status", {"status"}, {0}, .mode=SHOW},
 	{"reboot", "Reboot the system", {"reboot"}, {0}, .mode=CONFIRM},
 };
@@ -682,6 +683,85 @@ out:
 	free(fields); free(items); free(table); free(metadata); free(name);
 }
 
+static void performance_menu(void)
+{
+	static const char desc[] =
+		"Trades per-page memory permission security for higher speed. "
+		"Suitable for programs using multiple shared libraries, such as CPython.";
+
+	for (;;) {
+		bool saved = true, live = true;
+		char label[96], prompt[256];
+		struct item item = {"disable-page-perm", label};
+		struct section page = {"Performance", &item, 1};
+		int i;
+
+		config_perf_status(&saved, &live);
+		snprintf(label, sizeof(label),
+			 "Disable page permission protection [%s]",
+			 saved ? "ON" : "OFF");
+#ifdef ESP32_CONFIG_WITH_DIALOG
+		if (fullscreen) {
+			char *items[2] = {(char *)item.tag, (char *)item.title};
+
+			dlg_clr_result();
+			snprintf(prompt, sizeof(prompt),
+				 "%s\n\nLive state: %s | Saved: %s",
+				 desc, live ? "ON" : "OFF", saved ? "ON" : "OFF");
+			i = (dialog_menu(page.title, prompt, 13, 0, 3, 1, items) == DLG_EXIT_OK &&
+			     dialog_vars.input_result &&
+			     !strcmp(dialog_vars.input_result, item.tag)) ? 0 : -1;
+		} else
+#endif
+		{
+			printf("\n%s\n", desc);
+			i = choice(&page);
+		}
+		if (i < 0)
+			break;
+		snprintf(prompt, sizeof(prompt),
+			 "%s\n\n%s%s",
+			 desc,
+			 saved ? "Turn OFF \"Disable page permission protection\" (re-enable per-page protection)?" :
+				 "Turn ON \"Disable page permission protection\"?",
+#ifdef ESP32_CONFIG_WITH_DIALOG
+			 fullscreen ? "" : " [y/N]"
+#else
+			 " [y/N]"
+#endif
+			 );
+#ifdef ESP32_CONFIG_WITH_DIALOG
+		if (fullscreen) {
+			int status;
+
+			dialog_vars.defaultno = saved;
+			status = dialog_yesno("Disable page permission protection",
+					      prompt, 12, 60);
+			dialog_vars.defaultno = false;
+			if (status != DLG_EXIT_OK)
+				continue;
+		} else
+#endif
+		{
+			char *text = input("Disable page permission protection", prompt, false);
+			bool okay = text && (!strcmp(text, "y") || !strcmp(text, "yes") ||
+					     !strcmp(text, "Y"));
+			free(text);
+			if (!okay)
+				continue;
+		}
+		{
+			char *args[] = {"performance", saved ? "disable" : "enable", NULL};
+			int rc = execute(2, args);
+
+			message("Disable page permission protection",
+				rc ? "Could not update performance setting." :
+				(saved ? "Page permission protection enabled (option OFF)." :
+				 "Page permission protection disabled (option ON)."));
+		}
+	}
+}
+
 static void perform(const struct item *item)
 {
 	char *args[72] = {NULL}, *answers[6] = {NULL};
@@ -767,6 +847,8 @@ static bool visible(const struct item *item, int soc)
 		return config_usb_feature("usb_acm");
 	if (!strcmp(item->tag, "usb-network"))
 		return config_usb_feature("usb_ecm");
+	if (!strcmp(item->tag, "performance"))
+		return soc == 4;
 	return true;
 }
 
@@ -793,6 +875,8 @@ static void display(unsigned page)
 			display(6);
 		else if (page == 2 && !strcmp(entries[index].tag, "ov-edit"))
 			overlay_edit();
+		else if (page == 5 && !strcmp(entries[index].tag, "performance"))
+			performance_menu();
 		else
 			perform(&entries[index]);
 	}

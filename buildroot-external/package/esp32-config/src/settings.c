@@ -518,6 +518,131 @@ static int radio(const char *mode)
 	return ret != 0;
 }
 
+static bool parse_perf_line(const char *text, bool *enabled)
+{
+	bool value = true, found = false;
+	char *copy = text ? strdup(text) : NULL, *save = NULL;
+
+	for (char *line = copy ? strtok_r(copy, "\r\n", &save) : NULL; line;
+	     line = strtok_r(NULL, "\r\n", &save)) {
+		line += strspn(line, " \t");
+		if (!strncmp(line, "DISABLE_PAGE_PERMISSION_PROTECTION=", 35)) {
+			const char *v = line + 35;
+
+			if (*v == '0' && (!v[1] || isspace((unsigned char)v[1]))) {
+				value = false;
+				found = true;
+			} else if (*v == '1' && (!v[1] || isspace((unsigned char)v[1]))) {
+				value = true;
+				found = true;
+			}
+		}
+	}
+	free(copy);
+	if (found)
+		*enabled = value;
+	return found;
+}
+
+static bool read_live_trusted(bool *enabled)
+{
+	char *path = config_path(config_root(), "/proc/p4mmu_trusted_rwx");
+	char *text = config_read(path, 8192), *save = NULL;
+	bool found = false;
+
+	for (char *line = text ? strtok_r(text, "\r\n", &save) : NULL; line;
+	     line = strtok_r(NULL, "\r\n", &save)) {
+		if (!strncmp(line, "trusted_enabled=", 16)) {
+			*enabled = line[16] != '0';
+			found = true;
+			break;
+		}
+	}
+	free(text);
+	free(path);
+	return found;
+}
+
+static int write_live_trusted(bool enable)
+{
+	char *path = config_path(config_root(), "/proc/p4mmu_trusted_rwx");
+	const char *val = enable ? "1\n" : "0\n";
+	int fd, ret = 0;
+
+	if (!path)
+		return 1;
+	fd = open(path, O_WRONLY | O_CLOEXEC);
+	if (fd < 0) {
+		if (*config_root() && errno == ENOENT) {
+			free(path);
+			return 0;
+		}
+		free(path);
+		return config_error("Could not open /proc/p4mmu_trusted_rwx.");
+	}
+	if (write(fd, val, 2) != 2)
+		ret = config_error("Could not update /proc/p4mmu_trusted_rwx.");
+	if (close(fd))
+		ret = 1;
+	free(path);
+	return ret;
+}
+
+bool config_perf_status(bool *saved, bool *live)
+{
+	char *path = config_path(config_root(), "/persist/etc/esp32-conf/performance.conf");
+	char *text = config_read(path, 4096);
+	bool val = true;
+
+	(void)parse_perf_line(text, &val);
+	if (saved)
+		*saved = val;
+	if (live && !read_live_trusted(live))
+		*live = val;
+	free(text);
+	free(path);
+	return true;
+}
+
+int config_perf(int argc, char **argv)
+{
+	const char *arg = argc ? argv[0] : "status";
+	bool saved = true, live = true, target;
+	char *path;
+	int ret = 0;
+
+	if (argc > 1)
+		return 2;
+	if (config_soc() != 4)
+		return config_error("Only available on P4.");
+	config_perf_status(&saved, &live);
+	if (!strcmp(arg, "status")) {
+		printf("disable_page_permission_protection=%d (saved=%d)\n",
+		       live ? 1 : 0, saved ? 1 : 0);
+		return 0;
+	}
+	if (!strcmp(arg, "apply"))
+		return write_live_trusted(saved);
+	if (!strcmp(arg, "enable") || !strcmp(arg, "on") || !strcmp(arg, "1"))
+		target = true;
+	else if (!strcmp(arg, "disable") || !strcmp(arg, "off") || !strcmp(arg, "0"))
+		target = false;
+	else
+		return 2;
+
+	if (!config_persist(config_root()))
+		return config_error("/persist is not mounted.");
+	path = config_path(config_root(), "/persist/etc/esp32-conf/performance.conf");
+	if (!path || config_save(path, 0644,
+				 "DISABLE_PAGE_PERMISSION_PROTECTION=%d\n",
+				 target ? 1 : 0))
+		ret = config_error("Could not save performance configuration.");
+	free(path);
+	if (!ret)
+		ret = write_live_trusted(target);
+	return ret;
+}
+
 int config_settings(const char *name, int argc, char **argv)
 {
 	if (!strcmp(name, "do_timezone") && argc == 1)
@@ -529,6 +654,8 @@ int config_settings(const char *name, int argc, char **argv)
 		return config_wifi(argc, argv);
 	if (!strcmp(name, "do_radio") && argc == 1)
 		return radio(argv[0]);
+	if (!strcmp(name, "do_performance"))
+		return config_perf(argc, argv);
 	if (!strcmp(name, "do_zram"))
 		return zram(argc, argv);
 	if (!strcmp(name, "do_ntp") && argc >= 1)

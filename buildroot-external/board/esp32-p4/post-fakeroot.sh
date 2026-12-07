@@ -33,7 +33,7 @@ if [ ! -x "$HOST_DIR/bin/mkcramfs" ]; then
 	echo "ERROR: $HOST_DIR/bin/mkcramfs missing; build host-cramfs first" >&2
 	exit 1
 fi
-"$HOST_DIR/bin/mkcramfs" -L -b 65536 -X -X "$target_dir" "$cramfs_out"
+"$HOST_DIR/bin/mkcramfs" -L -b 65536 "$target_dir" "$cramfs_out"
 cramfs_size=$(wc -c < "$cramfs_out")
 if [ "$cramfs_size" -gt 3604480 ]; then
 	echo "ERROR: $cramfs_out ($cramfs_size bytes) exceeds 3604480-byte rootfs slot" >&2

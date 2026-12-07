@@ -97,8 +97,8 @@ SECTIONS
   /* Start of the Read Write Data region.  */
   /* Adjust the address for the data segment.  We want to adjust up to
      the same address within the page on the next page up.  */
-  /* ESP32-P4 XIP split aperture: RO stays in Flash [0x40b10000+], RW starts at +0x0a000000 in PSRAM */
-  . = 0x0a000000;
+  /* Align the RW data segment to its own 64 KiB P4 MMU page so RO stays XIP-shareable in Flash. */
+  . = ALIGN(0x10000);
   /* Exception handling.  */
   .eh_frame       : ONLY_IF_RW { KEEP (*(.eh_frame)) *(.eh_frame.*) }
   .sframe         : ONLY_IF_RW { KEEP (*(.sframe)) *(.sframe.*) }

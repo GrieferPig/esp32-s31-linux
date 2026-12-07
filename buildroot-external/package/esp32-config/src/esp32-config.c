@@ -396,6 +396,8 @@ int config_dispatch(int argc, char **argv)
 	    (!strcmp(argv[1], "start") || !strcmp(argv[1], "stop") || !strcmp(argv[1], "restart")))
 		return config_soc() == 31 ? config_settings("do_radio", 1, argv + 1) :
 			config_error("Only available on S31.");
+	if (!strcmp(command, "performance"))
+		return config_perf(argc - 1, argv + 1);
 	if (!strcmp(command, "dt"))
 		return dt_command(argc - 1, argv + 1);
 	if (!strcmp(command, "dt-file")) {
@@ -438,6 +440,10 @@ int config_dispatch(int argc, char **argv)
 			char *args[] = {(char *)(start ? "enable" : "disable"), NULL};
 			return config_settings("do_zram", 1, args);
 		}
+		if (!strcmp(topic, "performance") && start) {
+			char *args[] = {"apply", NULL};
+			return config_perf(1, args);
+		}
 		if (!strcmp(topic, "mounts") && start) {
 			char *path = config_path(config_root(), "/persist/etc/fstab.extra");
 			char *args[] = {"mount", "-a", "-T", path, NULL};
@@ -457,6 +463,7 @@ static void usage(FILE *fp)
 	      "       esp32-config timezone ZONE | apply SETTING | stop SETTING\n"
 	      "       esp32-config usb status|configure MODE|apply|stop|menu\n"
 	      "       esp32-config radio start|stop|restart\n"
+	      "       esp32-config performance [status|enable|disable|apply]\n"
 	      "       esp32-config dt COMMAND [ARG ...]\n"
 	      "       esp32-config dt-file COMMAND [ARG ...]\n"
 	      "       esp32-config overlay COMMAND [ARG ...]\n"
