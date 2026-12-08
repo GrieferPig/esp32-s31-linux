@@ -2,6 +2,7 @@ config BR2_PACKAGE_ESP32_CONFIG
 	bool "esp32-config"
 	depends on BR2_LINUX_KERNEL
 	select BR2_PACKAGE_ESP32_DT
+	select BR2_PACKAGE_ESP32_LIBDIALOG if BR2_USE_MMU
 	select BR2_PACKAGE_NCURSES if BR2_USE_MMU
 	help
 	  Integrated C configuration tool providing esp32-config, esp32-dt,
