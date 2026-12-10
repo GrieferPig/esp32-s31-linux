@@ -1,0 +1,38 @@
+From: ESP32-P4 Buildroot <esp32p4@local>
+Date: Thu, 10 Dec 2026 15:20:00 -0800
+Subject: [PATCH] mm/dmapool: use 4 KiB minimum slab size on ESP32-P4
+
+On ESP32-P4 with 64 KiB kernel pages (CONFIG_PAGE_SIZE_64KB), the global
+DMA coherent pool in HP L2MEM (ESP32-P4 TRM v1.0 ch. 9, Internal Memory)
+is 32 KiB (ESP32P4_DMA_SIZE = 0x8000) and configured in
+kernel/dma/coherent.c with a 4 KiB (shift=12) allocation granularity via
+espressif,esp32p4-dma-sram.
+
+dma_pool_create_node() defaults its slab size to PAGE_SIZE (64 KiB),
+which exceeds the 32 KiB pool and causes every dma_pool_alloc() call
+(including USB HCD coherent buffers for usb-storage and usbhid) to fail
+with -ENOMEM. Match the 4 KiB coherent pool granularity on ESP32-P4.
+---
+ mm/dmapool.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/mm/dmapool.c b/mm/dmapool.c
+index 111111111111..222222222222 100644
+--- a/mm/dmapool.c
++++ b/mm/dmapool.c
+@@ -244,7 +244,14 @@ struct dma_pool *dma_pool_create_node(const char *name, struct device *dev,
+ 		size = sizeof(struct dma_block);
+ 
+ 	size = ALIGN(size, align);
+-	allocation = max_t(size_t, size, PAGE_SIZE);
++	/*
++	 * ESP32-P4 TRM v1.0 ch. 9 (Internal Memory): the default DMA coherent
++	 * pool in HP L2MEM is 32 KiB with 4 KiB (shift=12) granularity in
++	 * kernel/dma/coherent.c, smaller than the 64 KiB PAGE_SIZE.
++	 */
++	allocation = max_t(size_t, size,
++			   IS_ENABLED(CONFIG_ESP32P4_MMU) ?
++			   (1UL << 12) : PAGE_SIZE);
+ 
+ 	if (!boundary)
+ 		boundary = allocation;

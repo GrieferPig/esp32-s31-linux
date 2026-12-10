@@ -1,0 +1,38 @@
+From: ESP32-P4 Buildroot <esp32p4@local>
+Date: Thu, 10 Dec 2026 15:25:00 -0800
+Subject: [PATCH] mm/shmem: scale default max inodes for 64 KiB pages on ESP32-P4
+
+On ESP32-P4 with 64 KiB pages (CONFIG_PAGE_SIZE_64KB) and ~7 MiB of
+lowmem, shmem_default_max_inodes() computes (nr_pages - totalhigh_pages())
+which yields only ~112 inodes for devtmpfs and tmpfs. With VT consoles
+(tty0..tty63) plus USB, MTD, I2C, FB, and input devices, devtmpfs hits
+the 112-inode limit during boot and fails to create /dev/sda, /dev/sda1,
+and /dev/input/event* nodes.
+
+Scale the lowmem page count by (PAGE_SHIFT - 12) on ESP32-P4 so tmpfs
+and devtmpfs get the same inode budget per MiB of lowmem as on 4 KiB
+page systems (~1792 inodes).
+---
+ mm/shmem.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/mm/shmem.c b/mm/shmem.c
+index 111111111111..222222222222 100644
+--- a/mm/shmem.c
++++ b/mm/shmem.c
+@@ -223,8 +223,14 @@ static unsigned long shmem_default_max_blocks(void)
+ static unsigned long shmem_default_max_inodes(void)
+ {
+ 	unsigned long nr_pages = totalram_pages();
++	unsigned long low_pages = nr_pages - totalhigh_pages();
+ 
+-	return min3(nr_pages - totalhigh_pages(), nr_pages / 2,
++	if (IS_ENABLED(CONFIG_ESP32P4_MMU) && PAGE_SHIFT > 12) {
++		low_pages <<= (PAGE_SHIFT - 12);
++		nr_pages <<= (PAGE_SHIFT - 12);
++	}
++
++	return min3(low_pages, nr_pages / 2,
+ 			ULONG_MAX / BOGO_INODE_SIZE);
+ }
+ #endif
