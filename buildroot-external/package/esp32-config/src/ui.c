@@ -9,13 +9,11 @@
 #include <string.h>
 #include <termios.h>
 #include <unistd.h>
-#ifdef ESP32_CONFIG_WITH_DIALOG
 #include <dialog.h>
 #include <term.h>
 #undef lines
 #undef columns
 static bool fullscreen;
-#endif
 
 enum { REPORT = 0, SHOW, CONFIRM, PASSWORD };
 struct item {
@@ -110,13 +108,11 @@ static const struct section sections[] = {
 
 static char *input(const char *title, const char *prompt, bool secret)
 {
-#ifdef ESP32_CONFIG_WITH_DIALOG
 	if (fullscreen) {
 		dlg_clr_result();
 		return dialog_inputbox(title, prompt, 9, 0, "", secret) == DLG_EXIT_OK &&
 		       dialog_vars.input_result ? strdup(dialog_vars.input_result) : NULL;
 	}
-#endif
 	char *line = NULL;
 	size_t cap = 0;
 	struct termios old, hidden;
@@ -160,7 +156,6 @@ static char *input(const char *title, const char *prompt, bool secret)
 
 static int choice(const struct section *page)
 {
-#ifdef ESP32_CONFIG_WITH_DIALOG
 	if (fullscreen) {
 		char **items = calloc(2 * page->count, sizeof(*items));
 		int n = -1, h = page->count > 11 ? 11 : (int)page->count;
@@ -182,7 +177,6 @@ static int choice(const struct section *page)
 		free(items);
 		return n;
 	}
-#endif
 	printf("\n%s\n", page->title);
 	for (size_t i = 0; i < page->count; i++)
 		printf("%zu) %s\n", i + 1, page->items[i].title);
@@ -197,18 +191,15 @@ static int choice(const struct section *page)
 
 static void message(const char *title, const char *text)
 {
-#ifdef ESP32_CONFIG_WITH_DIALOG
 	if (fullscreen) {
 		dialog_msgbox(title, text, 8, 0, 1);
 		return;
 	}
-#endif
 	printf("%s: %s\n", title, text);
 }
 
 static bool confirm(const char *title)
 {
-#ifdef ESP32_CONFIG_WITH_DIALOG
 	if (fullscreen) {
 		int status;
 
@@ -217,7 +208,6 @@ static bool confirm(const char *title)
 		dialog_vars.defaultno = false;
 		return status == DLG_EXIT_OK;
 	}
-#endif
 	char *text = input(title, "Continue? [y/N]", false);
 	bool okay = text && (!strcmp(text, "y") || !strcmp(text, "yes"));
 
@@ -246,7 +236,6 @@ static int execute(int argc, char **args)
 
 static void show(const char *title, int argc, char **argv)
 {
-#ifdef ESP32_CONFIG_WITH_DIALOG
 	if (fullscreen) {
 		FILE *tmp = tmpfile();
 		int fd = dup(STDOUT_FILENO);
@@ -267,7 +256,6 @@ static void show(const char *title, int argc, char **argv)
 			fclose(tmp);
 		return;
 	}
-#endif
 	printf("\n%s\n", title);
 	(void)execute(argc, argv);
 }
@@ -700,7 +688,6 @@ static void performance_menu(void)
 		snprintf(label, sizeof(label),
 			 "Disable page permission protection [%s]",
 			 saved ? "ON" : "OFF");
-#ifdef ESP32_CONFIG_WITH_DIALOG
 		if (fullscreen) {
 			char *items[2] = {(char *)item.tag, (char *)item.title};
 
@@ -712,7 +699,6 @@ static void performance_menu(void)
 			     dialog_vars.input_result &&
 			     !strcmp(dialog_vars.input_result, item.tag)) ? 0 : -1;
 		} else
-#endif
 		{
 			printf("\n%s\n", desc);
 			i = choice(&page);
@@ -724,13 +710,8 @@ static void performance_menu(void)
 			 desc,
 			 saved ? "Turn OFF \"Disable page permission protection\" (re-enable per-page protection)?" :
 				 "Turn ON \"Disable page permission protection\"?",
-#ifdef ESP32_CONFIG_WITH_DIALOG
 			 fullscreen ? "" : " [y/N]"
-#else
-			 " [y/N]"
-#endif
 			 );
-#ifdef ESP32_CONFIG_WITH_DIALOG
 		if (fullscreen) {
 			int status;
 
@@ -741,7 +722,6 @@ static void performance_menu(void)
 			if (status != DLG_EXIT_OK)
 				continue;
 		} else
-#endif
 		{
 			char *text = input("Disable page permission protection", prompt, false);
 			bool okay = text && (!strcmp(text, "y") || !strcmp(text, "yes") ||
@@ -820,15 +800,11 @@ static void perform(const struct item *item)
 	if (item->mode == SHOW)
 		show(item->title, argc, args);
 	else {
-#ifdef ESP32_CONFIG_WITH_DIALOG
 		if (fullscreen && item->mode == PASSWORD)
 			endwin();
-#endif
 		status = execute(argc, args);
-#ifdef ESP32_CONFIG_WITH_DIALOG
 		if (fullscreen && item->mode == PASSWORD)
 			refresh();
-#endif
 		message(item->title, status ? "Could not complete operation." :
 			!strcmp(item->tag, "hostname") ? "Hostname saved." : "Settings updated.");
 	}
@@ -887,7 +863,6 @@ int config_menu(const char *section)
 {
 	if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))
 		return config_error("A terminal is required for menu mode.");
-#ifdef ESP32_CONFIG_WITH_DIALOG
 	const char *term = getenv("TERM");
 
 	int error = 0;
@@ -901,13 +876,10 @@ int config_menu(const char *section)
 		dialog_vars.default_button = -1;
 		dialog_state.use_shadow = false;
 	}
-#endif
 	display(!strcmp(section, "interfaces") ? 2 : !strcmp(section, "usb") ? 6 : 0);
-#ifdef ESP32_CONFIG_WITH_DIALOG
 	if (fullscreen) {
 		dlg_clr_result();
 		end_dialog();
 	}
-#endif
 	return 0;
 }

@@ -15,10 +15,10 @@ $(BUILD_DIR)/include/linux/esp32s31-overlay.h: $(OVERLAY_UAPI)
 
 $(BUILD_DIR)/esp32-dt.o: $(DT_SOURCE)/esp32-dt.c $(BUILD_DIR)/include/linux/esp32s31-overlay.h
 	mkdir -p $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(LIBFDT) -I$(BUILD_DIR)/include/linux -Dmain=esp32_dt_main -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(LIBFDT) -I$(BUILD_DIR)/include/linux -DESP32_CONFIG_MULTICALL -c $< -o $@
 
 $(BUILD_DIR)/esp32-overlay.o: $(DT_SOURCE)/esp32-overlay.c $(BUILD_DIR)/include/linux/esp32s31-overlay.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(LIBFDT) -I$(BUILD_DIR)/include/linux -Dmain=esp32_overlay_main -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(LIBFDT) -I$(BUILD_DIR)/include/linux -DESP32_CONFIG_MULTICALL -c $< -o $@
 
 $(BUILD_DIR)/esp32-config: src/esp32-config.c src/settings.c src/wifi.c src/usb.c src/ui.c src/settings.h $(BUILD_DIR)/esp32-dt.o $(BUILD_DIR)/esp32-overlay.o $(FDT_SOURCES)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(LIBFDT) -I$(BUILD_DIR)/include -I$(DT_SOURCE) $(LDFLAGS) $(filter-out %.h,$^) $(LDLIBS) -o $@

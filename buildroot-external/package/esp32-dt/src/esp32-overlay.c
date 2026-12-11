@@ -1465,7 +1465,7 @@ static int overlay_main(int argc, char **argv)
 	return 2;
 }
 
-int main(int argc, char **argv)
+int esp32_overlay_main(int argc, char **argv)
 {
 	int fd, ret;
 
@@ -1485,3 +1485,10 @@ int main(int argc, char **argv)
 	close(fd);
 	return ret;
 }
+
+#ifndef ESP32_CONFIG_MULTICALL
+int main(int argc, char **argv)
+{
+	return esp32_overlay_main(argc, argv);
+}
+#endif

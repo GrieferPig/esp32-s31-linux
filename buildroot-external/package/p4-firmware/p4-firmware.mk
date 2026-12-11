@@ -9,7 +9,7 @@ P4_FIRMWARE_INSTALL_TARGET = NO
 P4_FIRMWARE_INSTALL_IMAGES = YES
 
 define P4_FIRMWARE_INSTALL_IMAGES_CMDS
-	$(INSTALL) -m 0644 $(@D)/spl-p4-200.bin $(BINARIES_DIR)/spl-p4-200.bin
+	$(INSTALL) -m 0644 $(@D)/spl-p4-200.bin $(BINARIES_DIR)/spl-p4.bin
 	$(INSTALL) -m 0644 $(@D)/uboot-p4.bin $(BINARIES_DIR)/uboot-p4.bin
 endef
 

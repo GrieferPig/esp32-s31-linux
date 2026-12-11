@@ -7,8 +7,6 @@ start()
 		if ! grep -qx okay /proc/device-tree/soc/radio/status 2>/dev/null; then
 			s31-overlay apply radio-combo --volatile || return 1
 		fi
-		sync
-		[ ! -w /proc/sys/vm/drop_caches ] || echo 3 > /proc/sys/vm/drop_caches
 		modprobe -b esp32s31_radio || return 1
 	fi
 	# devtmpfs does not service the modalias when the WPAN overlay is applied.

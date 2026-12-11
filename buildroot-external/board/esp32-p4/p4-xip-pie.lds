@@ -1,7 +1,6 @@
 OUTPUT_FORMAT("elf32-littleriscv", "elf32-littleriscv", "elf32-littleriscv")
 OUTPUT_ARCH(riscv)
 ENTRY(_start)
-SEARCH_DIR("=/home/runner/work/crosstool-NG-s31/crosstool-NG-s31/x-tools/riscv32-esp-linux-musl/riscv32-esp-linux-musl/lib32/ilp32d"); SEARCH_DIR("=/home/runner/work/crosstool-NG-s31/crosstool-NG-s31/x-tools/riscv32-esp-linux-musl/riscv32-esp-linux-musl/lib32"); SEARCH_DIR("=/usr/local/lib32/ilp32d"); SEARCH_DIR("=/usr/local/lib32"); SEARCH_DIR("=/lib32/ilp32d"); SEARCH_DIR("=/lib32"); SEARCH_DIR("=/usr/lib32/ilp32d"); SEARCH_DIR("=/usr/lib32"); SEARCH_DIR("=/home/runner/work/crosstool-NG-s31/crosstool-NG-s31/x-tools/riscv32-esp-linux-musl/riscv32-esp-linux-musl/lib"); SEARCH_DIR("=/usr/local/lib"); SEARCH_DIR("=/lib"); SEARCH_DIR("=/usr/lib");
 SECTIONS
 {
   /* Read-only sections, merged into text segment: */

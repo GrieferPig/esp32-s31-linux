@@ -241,7 +241,7 @@ static int run_overlay(const char *operation, const char *arg, void *tree)
 	return ret < 0;
 }
 
-int main(int argc, char **argv)
+int esp32_dt_main(int argc, char **argv)
 {
 	static unsigned char tree[MAX_FDT] __attribute__((aligned(8)));
 	int ret;
@@ -290,3 +290,10 @@ usage:
 	      stderr);
 	return 2;
 }
+
+#ifndef ESP32_CONFIG_MULTICALL
+int main(int argc, char **argv)
+{
+	return esp32_dt_main(argc, argv);
+}
+#endif
