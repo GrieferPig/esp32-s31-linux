@@ -1,0 +1,2 @@
+device /dev/esp32-overlay
+gpio 0 54

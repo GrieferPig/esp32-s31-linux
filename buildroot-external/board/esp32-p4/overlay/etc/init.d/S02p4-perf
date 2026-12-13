@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+start()
+{
+	[ -w /proc/p4mmu_trusted_rwx ] || return 0
+	/usr/sbin/esp32-config apply performance >/dev/null || \
+		echo 'P4 performance: failed to apply page permission setting' >&2
+}
+
+case "${1:-}" in
+	start) start ;;
+	stop) ;;
+	*) echo "Usage: $0 {start|stop}" >&2; exit 2 ;;
+esac
