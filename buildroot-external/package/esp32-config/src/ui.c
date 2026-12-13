@@ -678,7 +678,7 @@ static void performance_menu(void)
 		"Suitable for programs using multiple shared libraries, such as CPython.";
 
 	for (;;) {
-		bool saved = true, live = true;
+		bool saved = false, live = false;
 		char label[96], prompt[256];
 		struct item item = {"disable-page-perm", label};
 		struct section page = {"Performance", &item, 1};

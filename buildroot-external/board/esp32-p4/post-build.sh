@@ -15,6 +15,15 @@ fi
 # The read-only root filesystem has no persistent seed file.
 rm -f "${target_dir}/etc/init.d/S01seedrng"
 
+# Keep packaged DT overlays in sync with the rebuilt P4 kernel images.
+if [ -n "${BINARIES_DIR:-}" ] && [ -d "${target_dir}/usr/lib/esp32-overlays" ]; then
+	for dtbo in "${BINARIES_DIR}"/esp32p4-overlay-*.dtbo; do
+		[ -f "$dtbo" ] || continue
+		name="${dtbo##*/esp32p4-overlay-}"
+		install -D -m 0644 "$dtbo" "${target_dir}/usr/lib/esp32-overlays/${name}"
+	done
+fi
+
 rm -rf \
 	"${target_dir}/tmp" \
 	"${target_dir}/run" \

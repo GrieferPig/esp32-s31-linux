@@ -520,7 +520,7 @@ static int radio(const char *mode)
 
 static bool parse_perf_line(const char *text, bool *enabled)
 {
-	bool value = true, found = false;
+	bool value = false, found = false;
 	char *copy = text ? strdup(text) : NULL, *save = NULL;
 
 	for (char *line = copy ? strtok_r(copy, "\r\n", &save) : NULL; line;
@@ -580,9 +580,13 @@ static int write_live_trusted(bool enable)
 		free(path);
 		return config_error("Could not open /proc/p4mmu_trusted_rwx.");
 	}
-	if (write(fd, val, 2) != 2)
-		ret = config_error("Could not update /proc/p4mmu_trusted_rwx.");
-	if (close(fd))
+	if (write(fd, val, 2) != 2) {
+		if (errno == EOPNOTSUPP)
+			ret = config_error("Kernel enforces per-page PMP protection (trusted RWX is not supported).");
+		else
+			ret = config_error("Could not update /proc/p4mmu_trusted_rwx.");
+	}
+	if (close(fd) && !ret)
 		ret = 1;
 	free(path);
 	return ret;
@@ -592,7 +596,7 @@ bool config_perf_status(bool *saved, bool *live)
 {
 	char *path = config_path(config_root(), "/persist/etc/esp32-conf/performance.conf");
 	char *text = config_read(path, 4096);
-	bool val = true;
+	bool val = false;
 
 	(void)parse_perf_line(text, &val);
 	if (saved)
@@ -607,7 +611,7 @@ bool config_perf_status(bool *saved, bool *live)
 int config_perf(int argc, char **argv)
 {
 	const char *arg = argc ? argv[0] : "status";
-	bool saved = true, live = true, target;
+	bool saved = false, live = false, target;
 	char *path;
 	int ret = 0;
 
@@ -632,14 +636,15 @@ int config_perf(int argc, char **argv)
 
 	if (!config_persist(config_root()))
 		return config_error("/persist is not mounted.");
+	ret = write_live_trusted(target);
+	if (ret)
+		return ret;
 	path = config_path(config_root(), "/persist/etc/esp32-conf/performance.conf");
 	if (!path || config_save(path, 0644,
 				 "DISABLE_PAGE_PERMISSION_PROTECTION=%d\n",
 				 target ? 1 : 0))
 		ret = config_error("Could not save performance configuration.");
 	free(path);
-	if (!ret)
-		ret = write_live_trusted(target);
 	return ret;
 }
 
