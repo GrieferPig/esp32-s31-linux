@@ -24,7 +24,7 @@ LINUX_MAKE_FLAGS += INSTALL_MOD_STRIP=--strip-debug
 define S31_COMPRESS_RADIO_MODULE
 	module=$(TARGET_DIR)/lib/modules/$$(cat $(LINUX_DIR)/include/config/kernel.release)/kernel/drivers/platform/esp32s31-radio.ko; \
 		if [ -f "$$module.xz" ]; then xz -df "$$module.xz"; fi; \
-		xz --check=crc32 --lzma2=dict=64KiB -f "$$module"
+		if [ -f "$$module" ]; then xz --check=crc32 --lzma2=dict=64KiB -f "$$module"; fi
 endef
 LINUX_POST_INSTALL_TARGET_HOOKS += S31_COMPRESS_RADIO_MODULE
 
