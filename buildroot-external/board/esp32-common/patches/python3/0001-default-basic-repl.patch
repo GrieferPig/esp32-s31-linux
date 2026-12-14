@@ -1,0 +1,27 @@
+From: ESP32 Linux <dev@local>
+Subject: [PATCH] Use classic interactive REPL by default
+
+The _pyrepl full-screen REPL is pruned on flash-constrained ESP32 targets.
+Default to the built-in classic C REPL so `python` starts directly at the
+standard >>> prompt without needing PYTHON_BASIC_REPL in the environment.
+
+--- a/Modules/main.c
++++ b/Modules/main.c
+@@ -565,7 +565,7 @@
+         return pymain_exit_err_print();
+     }
+ 
+-    if (!isatty(fileno(stdin))
++    if (1 || !isatty(fileno(stdin))
+         || _Py_GetEnv(config->use_environment, "PYTHON_BASIC_REPL")) {
+         PyCompilerFlags cf = _PyCompilerFlags_INIT;
+         int run = PyRun_AnyFileExFlags(stdin, "<stdin>", 0, &cf);
+@@ -597,7 +597,7 @@
+         return;
+     }
+ 
+-    if (!isatty(fileno(stdin))
++    if (1 || !isatty(fileno(stdin))
+         || _Py_GetEnv(config->use_environment, "PYTHON_BASIC_REPL")) {
+         PyCompilerFlags cf = _PyCompilerFlags_INIT;
+         int run = PyRun_AnyFileExFlags(stdin, "<stdin>", 0, &cf);

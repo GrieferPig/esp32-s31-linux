@@ -21,7 +21,7 @@ Flash a precompiled image from [Releases](https://github.com/GrieferPig/esp32-s3
 > 12/3/26: The latest images are listed as pre-releases since there's some optimization works to be done.  
 
 - **ESP32-S31**: `s31-generic_full_flash.bin`, `s31-coreboard_full_flash.bin`, `s31-korvo_full_flash.bin`
-- **ESP32-P4**: `p4-generic_full_flash.bin`, `p4-waveshare-wifi6-dev-kit_full_flash.bin`
+- **ESP32-P4**: `p4-generic_full_flash.bin`, `p4-waveshare-wifi6-dev-kit_full_flash.bin`, `p4-waveshare-pico_full_flash.bin`
 
 > The generic images are intended for boards that aren't explicitly supported by this project. They have only the internal peripherals enabled by default. You can add support by adapting an existing device tree source and porting peripheral configurations to your board. (A PR for device support would be appreciated!)
 

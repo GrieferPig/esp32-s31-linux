@@ -29,6 +29,35 @@ fi
 "${script_dir}/../esp32-common/prune-python3.sh" "$target_dir"
 "${script_dir}/fix-p4-shlibs.sh" "$target_dir"
 
+# Keep P4 CramFS comfortably inside its 6.25 MiB slot: drop unused kernel module
+# metadata, Perl-only i2c-tools helpers, desktop ALSA card configs, and secondary
+# CAN utilities while keeping all core GPIO/I2C/CAN/DTC/ALSA tools and Python.
+rm -rf \
+	"${target_dir}/lib/modules" \
+	"${target_dir}/usr/share/alsa/cards" \
+	"${target_dir}/usr/bin/decode-dimms" \
+	"${target_dir}/usr/bin/decode-vaio" \
+	"${target_dir}/usr/bin/decode-edid" \
+	"${target_dir}"/usr/bin/j1939* \
+	"${target_dir}"/usr/bin/isotp* \
+	"${target_dir}"/usr/bin/slcan* \
+	"${target_dir}/usr/bin/asc2log" \
+	"${target_dir}/usr/bin/log2asc" \
+	"${target_dir}/usr/bin/log2long" \
+	"${target_dir}/usr/bin/bcmserver" \
+	"${target_dir}/usr/bin/can-calc-bit-timing" \
+	"${target_dir}/usr/bin/canlogserver" \
+	"${target_dir}/usr/bin/canplayer" \
+	"${target_dir}/usr/bin/mcp251xfd-dump" \
+	"${target_dir}"/usr/lib/python3.*/tomllib \
+	"${target_dir}"/usr/lib/python3.*/inspect.pyc \
+	"${target_dir}"/usr/lib/python3.*/typing.pyc \
+	"${target_dir}"/usr/lib/python3.*/configparser.pyc \
+	"${target_dir}"/usr/lib/python3.*/ipaddress.pyc \
+	"${target_dir}"/usr/lib/python3.*/http/cookiejar.pyc \
+	"${target_dir}"/usr/lib/python3.*/http/server.pyc \
+	"${target_dir}"/usr/lib/python3.*/urllib/robotparser.pyc
+
 rm -rf \
 	"${target_dir}/tmp" \
 	"${target_dir}/run" \

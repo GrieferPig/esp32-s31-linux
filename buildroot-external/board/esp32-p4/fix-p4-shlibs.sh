@@ -83,7 +83,7 @@ if [ -f "${target_dir}/lib/libatomic.so.1.2.0" ] || [ -f "${target_dir}/usr/lib/
 		-Wl,--whole-archive "$LIBATOMIC_A" -Wl,--no-whole-archive \
 		$PAGE_LDFLAGS \
 		-o "$ATOMIC_OUT" \
-		-lc
+		-lc -lgcc
 	"$STRIP" --strip-unneeded "$ATOMIC_OUT"
 	for dst in "${target_dir}/lib/libatomic.so.1.2.0" "${target_dir}/usr/lib/libatomic.so.1.2.0"; do
 		[ -f "$dst" ] && install -m 0644 "$ATOMIC_OUT" "$dst"

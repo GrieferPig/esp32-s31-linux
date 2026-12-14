@@ -20,7 +20,7 @@ jobs:
           - target: esp32s31
             images: out-buildroot-esp32s31/images/s31-generic_full_flash.bin out-buildroot-esp32s31/images/s31-coreboard_full_flash.bin out-buildroot-esp32s31/images/s31-korvo_full_flash.bin
           - target: esp32p4
-            images: out-buildroot-esp32p4/images/p4-generic_full_flash.bin out-buildroot-esp32p4/images/p4-waveshare-wifi6-dev-kit_full_flash.bin
+            images: out-buildroot-esp32p4/images/p4-generic_full_flash.bin out-buildroot-esp32p4/images/p4-waveshare-wifi6-dev-kit_full_flash.bin out-buildroot-esp32p4/images/p4-waveshare-pico_full_flash.bin
     env:
       BR2_JLEVEL: '4'
 
