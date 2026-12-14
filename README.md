@@ -11,9 +11,6 @@ MMU RV32 Linux running natively on Espressif RISC-V microcontrollers:
        width="850">
 </p>
 
-> **WARNING: Experimental**
-> Definitely not something you want for production.
-
 ## Quick Start
 
 Flash a precompiled image from [Releases](https://github.com/GrieferPig/esp32-s31-linux/releases):
@@ -56,10 +53,9 @@ For a detailed overview of the porting progress, refer to [the support matrix](h
 
 | Feature | ESP32-S31 | ESP32-P4 |
 |---|---|---|
-| Linux 6.18 | 🟢 Stable | 🟡 Experimental |
-| MMU | 🟢 Stable (Sv32) | 🟡 Experimental [(MMU-Flavored MMU)](#mmu-flavored-mmu) |
+| Linux 6.18 | 🟢 Stable | 🟢 Stable |
+| MMU | 🟢 Stable (Sv32) | 🟢 Stable [(MMU-Flavored MMU)](#mmu-flavored-mmu) |
 | Dual-core SMP | 🟢 Stable | 🟡 Experimental |
-| Root filesystem | 🟢 Stable | 🟡 Experimental |
 | LP firmware and mailbox | 🟡 Experimental | 🟠 WIP |
 | Power management | 🟠 WIP | 🔴 Unsupported |
 
@@ -105,7 +101,7 @@ Another difference is that Sv32 is per-hart, while the remapper mapping is share
 
 For permission control, PMP provides permission management for user code. However, it only has 16 entries (doubled to 32 on the later `v3.x` chips), and doesn't fit the 448 PTEs needed for each process. That's why Linux still has to manage all the PT and PTEs in software, and flush/refill when needed (triggered by a PMP access violation, similar to a page fault). Think the hardware PMP and remapper entries as a TLB. NAPOT PMP entries are also preferred when the mapping allows it, so that contiguous multi-page mapping doesn't consume an absurd amount of PMP and "evicts" PMP entries too frequently. The P4 also has a PMAC builtin per hart, which is Espressif's enhanced (ig) version of the PMP that functions independently. It has 16 entries per core too, so it can be used to offload some of the entries from PMP (which turned out to be very useful on the rev1.3 P4!)
 
-That said, for applications that access a ton of random pages and use a ton of on-demand paging (like `CPython` when loading modules), there isn't just enough PMP entries to cover all these items. So, for those who seek *ultimate performance*, you can disable all page protection[^2], while keeping the bare minimal (unmapped holes and COW faults) that makes Linux work.  It makes Python almost twice as fast when loading modules on rev1.3 P4, though less noticeable on rev3.2. It is accessible under `esp32-config` -> Advanced -> Performance -> Disable page permission protection (default off).
+That said, for applications that loads dynamic libraries (like `CPython` when loading modules), there isn't just enough PMP entries to cover all these items. So, for those who seek *ultimate performance*, you can disable all page protection[^2], while keeping the bare minimal (unmapped holes and COW faults) that makes Linux work.  It makes Python almost twice as fast when loading modules on rev1.3 P4, though less noticeable on rev3.2. This option is accessible under `esp32-config` -> Advanced -> Performance -> Disable page permission protection (default off).
 
 [^1]: Later `v3.x` revisions introduced selectable page sizes, but using smaller pages would reduce VA space as remapper entries haven't increased.
 [^2]: **Beware that applications CAN overwrite each other's memory under this mode.**
@@ -114,4 +110,4 @@ That said, for applications that access a ton of random pages and use a ton of o
 
 I noticed folks on [Hacker News](https://news.ycombinator.com/item?id=49087499) questioning the use of AI-generated code. For transparency:
 
-Yes, it is heavily agent-assisted. I understand the esp32 microcontroller architecture to some extent, but I barely know how to port Linux to other RISC-V platforms. What I did is to tell the agent something like "Go implement an IPC transport that uses a shared SRAM buffer and an IPC interrupt doorbell" or "sdmmc uses designware ip, search esp-idf usage and port the existing Linux driver over." An AI agent on its own would never discover S31's bespoke hardware behavior without my guidance, for example, that the register `mcliccfg` has writable bits, despite esp-idf saying otherwise. However I admit that AI assistance is the direct reason why I am able to progress this fast, and I did learn a lot about kernel development during the process.
+Yes. I understand the esp32 microcontroller architecture to some extent, but I barely know how to port Linux to other RISC-V platforms. What I did is to tell the agent something like "Go implement an IPC transport that uses a shared SRAM buffer and an IPC interrupt doorbell" or "sdmmc uses designware ip, search esp-idf usage and port the existing Linux driver over." An AI agent on its own would never discover S31's bespoke hardware behavior without my guidance, for example, that the register `mcliccfg` has writable bits, despite esp-idf saying otherwise. However, AI assistance is the direct reason why I am able to progress this fast, and I did learn a lot about kernel development during the process.
