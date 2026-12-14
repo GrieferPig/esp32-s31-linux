@@ -9,14 +9,24 @@ start()
 		fi
 		modprobe -b esp32s31_radio || return 1
 	fi
-	if [ ! -d /sys/bus/platform/drivers/esp32s31-wpan ] && [ -d /sys/bus/platform/drivers/esp32s31-radio ]; then
-		modprobe -b esp32s31_wpan 2>/dev/null || true
+	if [ -d /sys/bus/platform/drivers/esp32s31-radio ]; then
+		if [ ! -d /sys/bus/platform/drivers/esp32s31-wifi ] && grep -qx okay /proc/device-tree/soc/radio/wifi/status 2>/dev/null; then
+			modprobe -b esp32s31_wifi 2>/dev/null || true
+		fi
+		if [ ! -d /sys/bus/platform/drivers/esp32s31-btdm ] && grep -qx okay /proc/device-tree/soc/radio/bluetooth/status 2>/dev/null; then
+			modprobe -b esp32s31_bt 2>/dev/null || true
+		fi
+		if [ ! -d /sys/bus/platform/drivers/esp32s31-wpan ] && grep -qx okay /proc/device-tree/soc/wpan/status 2>/dev/null; then
+			modprobe -b esp32s31_wpan 2>/dev/null || true
+		fi
 	fi
 }
 
 stop()
 {
 	[ ! -d /sys/module/esp32s31_wpan ] || rmmod esp32s31_wpan 2>/dev/null || true
+	[ ! -d /sys/module/esp32s31_bt ] || rmmod esp32s31_bt 2>/dev/null || true
+	[ ! -d /sys/module/esp32s31_wifi ] || rmmod esp32s31_wifi 2>/dev/null || true
 	[ ! -d /sys/module/esp32s31_radio ] || rmmod esp32s31_radio 2>/dev/null || true
 }
 
