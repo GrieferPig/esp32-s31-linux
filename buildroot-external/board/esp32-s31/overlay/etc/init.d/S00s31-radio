@@ -1,33 +1,149 @@
 #!/bin/sh
 # Early board setup; handles both built-in and modular radio drivers.
-start()
+
+RADIO_CONF=/etc/modprobe.d/esp32s31-radio.conf
+RADIO_DRV=/sys/bus/platform/drivers/esp32s31-radio
+RADIO_DEV=soc:radio
+
+radio_is_modular()
 {
-	grep -qw 's31.radio_autoload=0' /proc/cmdline && return 0
-	if [ ! -d /sys/bus/platform/drivers/esp32s31-radio ] && [ ! -d /sys/module/esp32s31_radio ]; then
-		if ! grep -qx okay /proc/device-tree/soc/radio/status 2>/dev/null; then
-			s31-overlay apply radio-combo --volatile || return 1
-		fi
-		modprobe -b esp32s31_radio || return 1
+	[ -f /sys/module/esp32s31_radio/initstate ]
+}
+
+radio_is_bound()
+{
+	[ -e "$RADIO_DRV/$RADIO_DEV" ]
+}
+
+dt_status()
+{
+	tr -d '\0\r\n' < "$1" 2>/dev/null || true
+}
+
+read_radio_mode()
+{
+	local mode=combo line val
+	if [ -r "$RADIO_CONF" ]; then
+		while IFS= read -r line; do
+			case "$line" in
+				""|"#"*) continue ;;
+			esac
+			case " $line " in
+				*" blacklist esp32s31_radio "*) echo off; return 0 ;;
+			esac
+			case "$line" in
+				*mode=*)
+					val="${line#*mode=}"
+					val="${val%%[[:space:]]*}"
+					case "$val" in
+						off|disabled) mode=off ;;
+						wifi) mode=wifi ;;
+						bt|bluetooth) mode=bluetooth ;;
+						combo) mode=combo ;;
+					esac
+					;;
+			esac
+		done < "$RADIO_CONF"
 	fi
-	if [ -d /sys/bus/platform/drivers/esp32s31-radio ]; then
-		if [ ! -d /sys/bus/platform/drivers/esp32s31-wifi ] && grep -qx okay /proc/device-tree/soc/radio/wifi/status 2>/dev/null; then
-			modprobe -b esp32s31_wifi 2>/dev/null || true
-		fi
-		if [ ! -d /sys/bus/platform/drivers/esp32s31-btdm ] && grep -qx okay /proc/device-tree/soc/radio/bluetooth/status 2>/dev/null; then
-			modprobe -b esp32s31_bt 2>/dev/null || true
-		fi
-		if [ ! -d /sys/bus/platform/drivers/esp32s31-wpan ] && grep -qx okay /proc/device-tree/soc/wpan/status 2>/dev/null; then
-			modprobe -b esp32s31_wpan 2>/dev/null || true
-		fi
+	echo "$mode"
+}
+
+radio_clear_overlays()
+{
+	local ov
+	for ov in radio-combo radio-wifi radio-bluetooth; do
+		esp32-overlay remove "$ov" --volatile >/dev/null 2>&1 || true
+	done
+}
+
+radio_unbind()
+{
+	if [ -d /sys/class/net/wlan0 ]; then
+		ifdown wlan0 >/dev/null 2>&1 || true
+	fi
+	if radio_is_modular; then
+		[ ! -f /sys/module/esp32s31_wpan/initstate ] || rmmod esp32s31_wpan 2>/dev/null || true
+		[ ! -f /sys/module/esp32s31_bt/initstate ] || rmmod esp32s31_bt 2>/dev/null || true
+		[ ! -f /sys/module/esp32s31_wifi/initstate ] || rmmod esp32s31_wifi 2>/dev/null || true
+		[ ! -f /sys/module/esp32s31_radio/initstate ] || rmmod esp32s31_radio 2>/dev/null || true
+	elif radio_is_bound; then
+		printf '%s' "$RADIO_DEV" > "$RADIO_DRV/unbind" || return 1
 	fi
 }
 
 stop()
 {
-	[ ! -d /sys/module/esp32s31_wpan ] || rmmod esp32s31_wpan 2>/dev/null || true
-	[ ! -d /sys/module/esp32s31_bt ] || rmmod esp32s31_bt 2>/dev/null || true
-	[ ! -d /sys/module/esp32s31_wifi ] || rmmod esp32s31_wifi 2>/dev/null || true
-	[ ! -d /sys/module/esp32s31_radio ] || rmmod esp32s31_radio 2>/dev/null || true
+	radio_unbind || return 1
+	radio_clear_overlays
+}
+
+start()
+{
+	local mode want_wifi want_bt overlay cur_radio cur_wifi cur_bt
+
+	grep -qw 's31.radio_autoload=0' /proc/cmdline && return 0
+	mode="$(read_radio_mode)"
+	if [ "$mode" = off ]; then
+		stop
+		return $?
+	fi
+
+	case "$mode" in
+		wifi)
+			want_wifi=okay
+			want_bt=disabled
+			overlay=radio-wifi
+			;;
+		bluetooth)
+			want_wifi=disabled
+			want_bt=okay
+			overlay=radio-bluetooth
+			;;
+		*)
+			want_wifi=okay
+			want_bt=okay
+			overlay=radio-combo
+			;;
+	esac
+
+	if [ -d "$RADIO_DRV" ] && ! radio_is_modular; then
+		cur_radio="$(dt_status /proc/device-tree/soc/radio/status)"
+		cur_wifi="$(dt_status /proc/device-tree/soc/radio/wifi/status)"
+		cur_bt="$(dt_status /proc/device-tree/soc/radio/bluetooth/status)"
+		if radio_is_bound && [ "$cur_radio" = okay ] && [ "$cur_wifi" = "$want_wifi" ] && [ "$cur_bt" = "$want_bt" ]; then
+			return 0
+		fi
+		radio_unbind || return 1
+		radio_clear_overlays
+		cur_radio="$(dt_status /proc/device-tree/soc/radio/status)"
+		cur_wifi="$(dt_status /proc/device-tree/soc/radio/wifi/status)"
+		cur_bt="$(dt_status /proc/device-tree/soc/radio/bluetooth/status)"
+		if [ "$cur_radio" != okay ] || [ "$cur_wifi" != "$want_wifi" ] || [ "$cur_bt" != "$want_bt" ]; then
+			esp32-overlay apply "$overlay" --volatile || return 1
+		fi
+		printf '%s' "$RADIO_DEV" > "$RADIO_DRV/bind" || return 1
+		if [ "$want_wifi" = okay ] && [ -d /run/network ] && [ -d /sys/class/net/wlan0 ]; then
+			ifup wlan0 >/dev/null 2>&1 || true
+		fi
+		return 0
+	fi
+
+	if [ ! -d "$RADIO_DRV" ] && [ ! -d /sys/module/esp32s31_radio ]; then
+		radio_clear_overlays
+		esp32-overlay apply "$overlay" --volatile || return 1
+		modprobe -b esp32s31_radio || return 1
+	fi
+	if [ -d "$RADIO_DRV" ]; then
+		if [ ! -d /sys/bus/platform/drivers/esp32s31-wifi ] && [ "$(dt_status /proc/device-tree/soc/radio/wifi/status)" = okay ]; then
+			modprobe -b esp32s31_wifi 2>/dev/null || true
+		fi
+		if [ ! -d /sys/bus/platform/drivers/esp32s31-bt ] && [ "$(dt_status /proc/device-tree/soc/radio/bluetooth/status)" = okay ]; then
+			modprobe -b esp32s31_bt 2>/dev/null || true
+		fi
+		if [ ! -d /sys/bus/platform/drivers/esp32s31-wpan ] && [ "$(dt_status /proc/device-tree/soc/wpan/status)" = okay ]; then
+			modprobe -b esp32s31_wpan 2>/dev/null || true
+		fi
+	fi
 }
 
 case "${1:-}" in

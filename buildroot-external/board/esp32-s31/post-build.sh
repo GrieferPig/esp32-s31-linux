@@ -10,6 +10,16 @@ script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 	--target-dir "$target_dir" \
 	--kernel-config "$S31_KERNEL_CONFIG"
 
+# Keep packaged DT overlays in sync with the rebuilt S31 kernel images.
+if [ -n "${BINARIES_DIR:-}" ] && [ -d "${target_dir}/usr/lib/esp32-overlays" ]; then
+	rm -f "${target_dir}/usr/lib/esp32-overlays"/*.dtbo
+	for dtbo in "${BINARIES_DIR}"/esp32s31-overlay-*.dtbo; do
+		[ -f "$dtbo" ] || continue
+		name="${dtbo##*/esp32s31-overlay-}"
+		install -D -m 0644 "$dtbo" "${target_dir}/usr/lib/esp32-overlays/${name}"
+	done
+fi
+
 usb_getty='ttyGS0::respawn:/sbin/getty -L ttyGS0 115200 vt100'
 if [ -f "$target_dir/etc/inittab" ] && ! grep -qxF "$usb_getty" "$target_dir/etc/inittab"; then
 	printf '%s\n' "$usb_getty" >> "$target_dir/etc/inittab"

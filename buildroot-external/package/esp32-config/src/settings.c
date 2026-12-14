@@ -510,10 +510,22 @@ static int radio(const char *mode)
 
 	if (!strcmp(mode, "start") || !strcmp(mode, "stop") || !strcmp(mode, "restart"))
 		return config_service("/etc/init.d/S00s31-radio", mode);
+	if (!strcmp(mode, "off") || !strcmp(mode, "disabled")) {
+		path = config_path(config_root(), "/etc/modprobe.d/esp32s31-radio.conf");
+		ret = config_save(path, 0644,
+				  "# Radio disabled by esp32-config.\n"
+				  "blacklist esp32s31_radio\n"
+				  "options esp32s31_radio mode=off direct_hci=0\n");
+		free(path);
+		return ret != 0;
+	}
+	if (!strcmp(mode, "bt"))
+		mode = "bluetooth";
 	if (strcmp(mode, "combo") && strcmp(mode, "wifi") && strcmp(mode, "bluetooth"))
 		return 2;
 	path = config_path(config_root(), "/etc/modprobe.d/esp32s31-radio.conf");
-	ret = config_save(path, 0644, "options esp32s31_radio mode=%s direct_hci=0\n", mode);
+	ret = config_save(path, 0644, "options esp32s31_radio mode=%s direct_hci=0\n",
+			  !strcmp(mode, "bluetooth") ? "bt" : mode);
 	free(path);
 	return ret != 0;
 }

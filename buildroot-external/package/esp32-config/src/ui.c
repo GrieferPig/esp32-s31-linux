@@ -212,18 +212,46 @@ static void read_radio_mode(char *buf, size_t cap)
 {
 	char *path = config_path(config_root(), "/etc/modprobe.d/esp32s31-radio.conf");
 	char *text = config_read(path, 512);
+	char *save = NULL;
+	bool disabled = false;
 
 	snprintf(buf, cap, "combo");
 	if (text) {
-		char *p = strstr(text, "mode=");
-		if (p) {
-			p += 5;
-			size_t n = strcspn(p, " \t\r\n");
-			if (n > 0 && n < cap) {
-				memcpy(buf, p, n);
-				buf[n] = '\0';
+		for (char *line = strtok_r(text, "\r\n", &save); line;
+		     line = strtok_r(NULL, "\r\n", &save)) {
+			line += strspn(line, " \t");
+			if (!*line || *line == '#')
+				continue;
+			if (!strncmp(line, "blacklist", 9) &&
+			    (line[9] == ' ' || line[9] == '\t') &&
+			    strstr(line + 10, "esp32s31_radio")) {
+				disabled = true;
+				break;
+			}
+			char *p = strstr(line, "mode=");
+			if (p) {
+				p += 5;
+				size_t n = strcspn(p, " \t\r\n");
+				if (n == 2 && !strncmp(p, "bt", 2))
+					snprintf(buf, cap, "bluetooth");
+				else if ((n == 3 && !strncmp(p, "off", 3)) ||
+					 (n == 8 && !strncmp(p, "disabled", 8)))
+					disabled = true;
+				else if (n > 0 && n < cap) {
+					memcpy(buf, p, n);
+					buf[n] = '\0';
+				}
 			}
 		}
+	}
+	if (disabled)
+		snprintf(buf, cap, "off");
+	else if (!*config_root() &&
+		 access("/sys/bus/platform/drivers/esp32s31-radio", F_OK) == 0 &&
+		 access("/sys/bus/platform/drivers/esp32s31-radio/soc:radio", F_OK) != 0) {
+		size_t len = strlen(buf);
+		if (len + 10 < cap)
+			snprintf(buf + len, cap - len, ", stopped");
 	}
 	free(text);
 	free(path);
@@ -803,6 +831,7 @@ static void radio_flow(void)
 		{"combo", "Wi-Fi + Bluetooth (combo)"},
 		{"wifi", "Wi-Fi only"},
 		{"bluetooth", "Bluetooth only"},
+		{"off", "Disabled (off)"},
 		{"restart", "Restart radio"},
 		{"stop", "Stop radio"},
 	};
@@ -815,14 +844,18 @@ static void radio_flow(void)
 
 		if (i < 0)
 			break;
-		if (i <= 2) {
-			char *args[] = {"nonint", "do_radio", (char *)items[i].tag, NULL};
-			run_cmd_msg("Radio Mode", 3, args,
-				    "Radio mode saved. Restart radio or reboot to apply.");
+		if (i <= 3) {
+			char *save_args[] = {"nonint", "do_radio", (char *)items[i].tag, NULL};
+			if (!run_cmd_msg("Radio Mode", 3, save_args, NULL)) {
+				char *apply_args[] = {"radio", i == 3 ? "stop" : "restart", NULL};
+				run_cmd_msg("Radio Mode", 2, apply_args,
+					    i == 3 ? "Radio disabled and stopped." :
+						     "Radio mode saved and applied.");
+			}
 		} else {
 			char *args[] = {"radio", (char *)items[i].tag, NULL};
 			run_cmd_msg("Radio Mode", 2, args,
-				    i == 3 ? "Radio restarted." : "Radio stopped.");
+				    i == 4 ? "Radio restarted." : "Radio stopped.");
 		}
 	}
 }
