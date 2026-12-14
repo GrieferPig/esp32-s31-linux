@@ -24,17 +24,9 @@ LINUX_MAKE_FLAGS += INSTALL_MOD_STRIP=--strip-debug
 define S31_COMPRESS_RADIO_MODULE
 	module=$(TARGET_DIR)/lib/modules/$$(cat $(LINUX_DIR)/include/config/kernel.release)/kernel/drivers/platform/esp32s31-radio.ko; \
 		if [ -f "$$module.xz" ]; then xz -df "$$module.xz"; fi; \
-		xz --check=crc32 --lzma2=dict=64KiB -f "$$module"
+		if [ -f "$$module" ]; then xz --check=crc32 --lzma2=dict=64KiB -f "$$module"; fi
 endef
 LINUX_POST_INSTALL_TARGET_HOOKS += S31_COMPRESS_RADIO_MODULE
-
-define S31_INSTALL_DT_OVERLAYS
-	$(foreach dtso,$(LINUX_DTSO_NAMES), \
-		$(INSTALL) -D -m 0644 $(LINUX_ARCH_PATH)/boot/dts/$(dtso).dtbo \
-			$(TARGET_DIR)/usr/lib/s31-overlays/$(notdir $(dtso)).dtbo
-	)
-endef
-LINUX_POST_INSTALL_TARGET_HOOKS += S31_INSTALL_DT_OVERLAYS
 
 export S31_GENIMAGE_SCRIPT = $(TOPDIR)/support/scripts/genimage.sh
 export S31_KERNEL_CONFIG = $(LINUX_DIR)/.config

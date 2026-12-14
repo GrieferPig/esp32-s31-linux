@@ -12,6 +12,7 @@
 #include <libfdt.h>
 
 #include "esp32s31-overlay.h"
+#include "esp32-overlay-platform.h"
 
 #define MAX_FDT (64 * 1024)
 
@@ -206,9 +207,7 @@ static int run_overlay(const char *operation, const char *arg, void *tree)
 
 	if (!strcmp(operation, "apply") && read_tree(arg, tree))
 		return 1;
-	fd = open("/dev/esp32-overlay", O_RDWR | O_CLOEXEC);
-	if (fd < 0 && errno == ENOENT)
-		fd = open("/dev/s31-overlay", O_RDWR | O_CLOEXEC);
+	fd = esp_overlay_open(O_RDWR);
 	if (fd < 0) {
 		perror("open overlay device");
 		return 1;
@@ -242,7 +241,7 @@ static int run_overlay(const char *operation, const char *arg, void *tree)
 	return ret < 0;
 }
 
-int main(int argc, char **argv)
+int esp32_dt_main(int argc, char **argv)
 {
 	static unsigned char tree[MAX_FDT] __attribute__((aligned(8)));
 	int ret;
@@ -291,3 +290,10 @@ usage:
 	      stderr);
 	return 2;
 }
+
+#ifndef ESP32_CONFIG_MULTICALL
+int main(int argc, char **argv)
+{
+	return esp32_dt_main(argc, argv);
+}
+#endif

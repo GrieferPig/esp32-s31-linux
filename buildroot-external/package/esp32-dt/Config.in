@@ -3,3 +3,10 @@ config BR2_PACKAGE_ESP32_DT
 	depends on BR2_LINUX_KERNEL
 	help
 	  Lists device tree nodes and properties and encodes property edits.
+
+config BR2_PACKAGE_ESP32_DT_OVERLAY_PREFIX
+	string "Filename prefix of this board's built DT overlays"
+	depends on BR2_PACKAGE_ESP32_DT
+	help
+	  Install matching DTBOs under their canonical names in the common
+	  runtime overlay directory. Leave empty if there are no overlays.

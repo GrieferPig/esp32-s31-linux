@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Configure concurrent ESP32-S31 DT overlays and persist their full set. */
+/* Configure concurrent Espressif DT overlays from the board manifest. */
+
+#define _GNU_SOURCE
 
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <libfdt.h>
-#include <linux/esp32s31-overlay.h>
+#include "esp32s31-overlay.h"
+#include "esp32-overlay-platform.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,38 +19,78 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define OVERLAY_DEVICE "/dev/s31-overlay"
-#define OVERLAY_DIR "/usr/lib/s31-overlays"
-#define OVERLAY_PREFIX "esp32s31-overlay-"
 #define OVERLAY_SUFFIX ".dtbo"
-#define CURRENT_FILE "/run/s31-overlay.current"
-#define LOCK_FILE "/run/s31-overlay.lock"
+#define CURRENT_FILE "/run/esp32-overlay.current"
+#define LOCK_FILE "/run/esp32-overlay.lock"
 #define PERSIST_FILE "/persist/etc/esp32-conf/overlays.conf"
 #define MAX_DTBO_SIZE S31_OVERLAY_MAX_SIZE
 #define MAX_OVERLAYS S31_OVERLAY_MAX_ACTIVE
 #define NAME_LEN S31_OVERLAY_NAME_LEN
-#define CONFIG_LEN 2024
-#define DWC2_DRIVER_DIR "/sys/bus/platform/drivers/dwc2"
-#define DWC2_DEVICE "20300000.usb"
+#define CONFIG_LEN (MAX_OVERLAYS * 512 + 1)
 
 static const char *overlay_dir(void)
 {
-	const char *path = getenv("S31_OVERLAY_DIR");
+	static char buf[PATH_MAX];
 
-	return path && *path ? path : OVERLAY_DIR;
+	return esp_overlay_root_path("ESP32_OVERLAY_DIR", ESP32_OVERLAY_DIR,
+				     buf, sizeof(buf));
+}
+
+static const char *overlay_prefix(void)
+{
+	const char *p = getenv("ESP32_OVERLAY_PREFIX");
+
+	return p ? p : "";
+}
+
+static const char *platform_file(void)
+{
+	static char buf[PATH_MAX];
+
+	return esp_overlay_root_path("ESP32_OVERLAY_PLATFORM",
+				     ESP32_OVERLAY_PROFILE, buf, sizeof(buf));
 }
 
 static const char *persist_file(void)
 {
-	const char *path = getenv("S31_OVERLAY_PERSIST");
+	static char buf[PATH_MAX];
 
-	return path && *path ? path : PERSIST_FILE;
+	return esp_overlay_root_path("ESP32_OVERLAY_PERSIST", PERSIST_FILE,
+				     buf, sizeof(buf));
+}
+
+static const char *run_path(const char *key, const char *filename,
+			    const char *fallback, char *buf, size_t size)
+{
+	const char *p = getenv(key);
+	const char *run;
+
+	if (p && *p)
+		return p;
+	run = getenv("ESP32_CONFIG_RUN_DIR");
+	if (run && *run) {
+		int n = snprintf(buf, size, "%s/%s", run, filename);
+
+		if (n > 0 && (size_t)n < size)
+			return buf;
+	}
+	return esp_overlay_root_path(key, fallback, buf, size);
 }
 
 static const char *current_file(void)
 {
-	const char *path = getenv("S31_OVERLAY_CURRENT");
-	return path && *path ? path : CURRENT_FILE;
+	static char buf[PATH_MAX];
+
+	return run_path("ESP32_OVERLAY_CURRENT", "esp32-overlay.current",
+			CURRENT_FILE, buf, sizeof(buf));
+}
+
+static const char *lock_file(void)
+{
+	static char buf[PATH_MAX];
+
+	return run_path("ESP32_OVERLAY_LOCK", "esp32-overlay.lock",
+			LOCK_FILE, buf, sizeof(buf));
 }
 
 static int valid_name(const char *name)
@@ -66,10 +109,22 @@ static int valid_name(const char *name)
 
 static int valid_gpio(unsigned int gpio)
 {
-	/* GPIO26..32 are occupied by the live XIP flash interface. */
-	return gpio < 62 && (gpio < 26 || gpio > 32) &&
-	       gpio != 33 && gpio != 34 && gpio != 41 &&
-	       gpio != 58 && gpio != 59;
+	const char *profile = platform_file();
+	char line[256];
+	unsigned int first, last;
+	FILE *file = fopen(profile, "r");
+
+	if (!file)
+		return 0;
+	while (fgets(line, sizeof(line), file)) {
+		if (sscanf(line, "gpio %u %u", &first, &last) == 2 &&
+		    gpio >= first && gpio <= last) {
+			fclose(file);
+			return 1;
+		}
+	}
+	fclose(file);
+	return 0;
 }
 
 static int read_config_line(FILE *file, char *line, size_t capacity)
@@ -95,7 +150,7 @@ static int read_config_line(FILE *file, char *line, size_t capacity)
 	return 1;
 }
 
-static int read_persist(char *config, size_t config_size)
+static int read_persist_path(const char *path, char *config, size_t config_size)
 {
 	FILE *file;
 	char line[512], *equal, *name, *value;
@@ -105,7 +160,7 @@ static int read_persist(char *config, size_t config_size)
 	int result;
 
 	config[0] = '\0';
-	file = fopen(persist_file(), "r");
+	file = fopen(path, "r");
 	if (!file)
 		return -1;
 	while ((result = read_config_line(file, line, sizeof(line))) > 0) {
@@ -150,9 +205,14 @@ static int read_persist(char *config, size_t config_size)
 	return 0;
 }
 
+static int read_persist(char *config, size_t size)
+{
+	return read_persist_path(persist_file(), config, size);
+}
+
 static int write_persist(const char *config)
 {
-	char temporary[256], old[CONFIG_LEN], *save, *line;
+	char temporary[PATH_MAX], old[CONFIG_LEN], *save, *line;
 	int fd, len;
 
 	if (strlen(config) >= sizeof(old)) {
@@ -198,20 +258,22 @@ static int write_persist(const char *config)
 
 static int manager_list(struct s31_overlay_list *list)
 {
-	int fd = open(OVERLAY_DEVICE, O_RDONLY), ret;
+	int fd = esp_overlay_open(O_RDONLY), ret;
 
 	if (fd < 0)
 		return -1;
 	memset(list, 0, sizeof(*list));
 	ret = ioctl(fd, S31_OVERLAY_IOC_LIST, list);
+	int saved = errno;
 	close(fd);
+	errno = saved;
 	return ret;
 }
 
 static int manager_remove(const char *name)
 {
 	struct s31_overlay_name requested = {};
-	int fd = open(OVERLAY_DEVICE, O_WRONLY), ret;
+	int fd = esp_overlay_open(O_WRONLY), ret;
 
 	if (fd < 0)
 		return -1;
@@ -221,7 +283,9 @@ static int manager_remove(const char *name)
 		snprintf(requested.name, sizeof(requested.name), "%s", name);
 		ret = ioctl(fd, S31_OVERLAY_IOC_REMOVE_NAME, &requested);
 	}
+	int saved = errno;
 	close(fd);
+	errno = saved;
 	return ret;
 }
 
@@ -235,17 +299,23 @@ static int has_active_overlay(const struct s31_overlay_list *list, const char *n
 	return 0;
 }
 
-static int write_driver_control(const char *control)
+static int write_driver_control(const char *driver, const char *device,
+				const char *control)
 {
-	char path[256];
-	size_t length = strlen(DWC2_DEVICE);
-	int fd;
+	char path[PATH_MAX];
+	size_t length = strlen(device);
+	int fd, written;
 
-	snprintf(path, sizeof(path), "%s/%s", DWC2_DRIVER_DIR, control);
-	fd = open(path, O_WRONLY);
+	written = snprintf(path, sizeof(path), "/sys/bus/platform/drivers/%s/%s",
+			   driver, control);
+	if (written < 0 || (size_t)written >= sizeof(path)) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
+	fd = open(path, O_WRONLY | O_CLOEXEC);
 	if (fd < 0)
 		return -1;
-	if (write(fd, DWC2_DEVICE, length) != (ssize_t)length) {
+	if (write(fd, device, length) != (ssize_t)length) {
 		int saved = errno ?: EIO;
 		close(fd);
 		errno = saved;
@@ -254,23 +324,48 @@ static int write_driver_control(const char *control)
 	return close(fd);
 }
 
-/* dr_mode is sampled only when DWC2 probes, not when an OF property changes. */
-static int reprobe_usb(void)
+/* Some drivers only read their OF properties at probe time. The board
+ * manifest lists only overlays whose target driver requires a reprobe.
+ */
+static int reprobe_overlay(const char *name)
 {
-	char bound[256];
+	const char *profile = platform_file();
+	char line[256], overlay[64], driver[64], device[64], path[PATH_MAX], extra;
+	FILE *file = fopen(profile, "r");
 
-	snprintf(bound, sizeof(bound), "%s/%s", DWC2_DRIVER_DIR, DWC2_DEVICE);
-	if (!access(bound, F_OK) && write_driver_control("unbind"))
+	if (!file)
 		return -1;
-	return write_driver_control("bind");
+	while (fgets(line, sizeof(line), file)) {
+		if (sscanf(line, "reprobe %63s %63s %63s %c",
+			   overlay, driver, device, &extra) != 3 ||
+		    strcmp(overlay, name))
+			continue;
+		if (strchr(driver, '/') || strchr(device, '/')) {
+			fclose(file);
+			errno = EINVAL;
+			return -1;
+		}
+		snprintf(path, sizeof(path), "/sys/bus/platform/drivers/%s/%s",
+			 driver, device);
+		if ((!access(path, F_OK) && write_driver_control(driver, device, "unbind")) ||
+		    write_driver_control(driver, device, "bind")) {
+			int saved = errno;
+			fclose(file);
+			errno = saved;
+			return -1;
+		}
+	}
+	fclose(file);
+	return 0;
 }
 
-static int spec_is_usb_device(const char *spec)
+static int reprobe_active(const struct s31_overlay_list *active, const char *name)
 {
-	size_t length = strlen("usb-device");
-
-	return !strncmp(spec, "usb-device", length) &&
-	       (!spec[length] || isspace((unsigned char)spec[length]));
+	for (unsigned int i = 0; i < active->count && i < MAX_OVERLAYS; i++)
+		if ((!name || !strcmp(active->items[i].name, name)) &&
+		    reprobe_overlay(active->items[i].name))
+			return -1;
+	return 0;
 }
 
 static int load_blob(const char *name, void **blob, size_t *size)
@@ -280,9 +375,27 @@ static int load_blob(const char *name, void **blob, size_t *size)
 	ssize_t done = 0;
 	int fd;
 
-	snprintf(path, sizeof(path), "%s/%s%s%s", overlay_dir(),
-		 OVERLAY_PREFIX, name, OVERLAY_SUFFIX);
+	if (!valid_name(name)) {
+		errno = EINVAL;
+		return -1;
+	}
+	int length = snprintf(path, sizeof(path), "%s/%s%s",
+			      overlay_dir(), name, OVERLAY_SUFFIX);
+	if (length < 0 || (size_t)length >= sizeof(path)) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
 	fd = open(path, O_RDONLY);
+	if (fd < 0 && errno == ENOENT && *overlay_prefix()) {
+		length = snprintf(path, sizeof(path), "%s/%s%s%s",
+				  overlay_dir(), overlay_prefix(), name,
+				  OVERLAY_SUFFIX);
+		if (length < 0 || (size_t)length >= sizeof(path)) {
+			errno = ENAMETOOLONG;
+			return -1;
+		}
+		fd = open(path, O_RDONLY);
+	}
 	if (fd < 0)
 		return -1;
 	if (fstat(fd, &st) || st.st_size <= 0 || st.st_size > MAX_DTBO_SIZE) {
@@ -511,21 +624,10 @@ static int prepare_spec_blob(const char *spec, void **blob, size_t *size)
 
 static int apply_blob(const void *blob, size_t size)
 {
-	int fd = open(OVERLAY_DEVICE, O_WRONLY), ret;
+	int fd = esp_overlay_open(O_WRONLY), ret;
 	if (fd < 0) return -1;
 	ret = write(fd, blob, size) == (ssize_t)size ? 0 : -1;
 	close(fd);
-	return ret;
-}
-
-static int apply_spec(const char *spec)
-{
-	void *blob;
-	size_t size;
-	int ret;
-	if (prepare_spec_blob(spec, &blob, &size)) return -1;
-	ret = apply_blob(blob, size);
-	free(blob);
 	return ret;
 }
 
@@ -612,17 +714,28 @@ static void list_overlays(void)
 {
 	DIR *dir = opendir(overlay_dir());
 	struct dirent *entry;
-	size_t prefix = strlen(OVERLAY_PREFIX), suffix = strlen(OVERLAY_SUFFIX);
+	const char *prefix = overlay_prefix();
+	size_t plen = strlen(prefix);
+	size_t suffix = strlen(OVERLAY_SUFFIX);
 
 	if (!dir)
 		return;
 	while ((entry = readdir(dir))) {
-		size_t length = strlen(entry->d_name);
-		if (length > prefix + suffix &&
-		    !strncmp(entry->d_name, OVERLAY_PREFIX, prefix) &&
-		    !strcmp(entry->d_name + length - suffix, OVERLAY_SUFFIX))
-			printf("%.*s\n", (int)(length - prefix - suffix),
-			       entry->d_name + prefix);
+		char name[NAME_LEN];
+		const char *base = entry->d_name;
+		size_t length = strlen(base);
+
+		if (plen && !strncmp(base, prefix, plen)) {
+			base += plen;
+			length -= plen;
+		}
+		if (length <= suffix || length - suffix >= sizeof(name) ||
+		    strcmp(base + length - suffix, OVERLAY_SUFFIX))
+			continue;
+		memcpy(name, base, length - suffix);
+		name[length - suffix] = '\0';
+		if (valid_name(name))
+			puts(name);
 	}
 	closedir(dir);
 }
@@ -922,7 +1035,7 @@ static void describe_value(const void *blob, int node, const char *property,
 	printf("%u", fdt32_to_cpu(value[index]) & (gpio ? 0xffU : UINT32_MAX));
 }
 
-static int describe_profile(const char *name)
+static int describe_profile(const char *name, int inspect_fmt)
 {
 	char current[CONFIG_LEN], saved[CONFIG_LEN], current_spec[512], saved_spec[512];
 	struct s31_overlay_list active;
@@ -957,9 +1070,37 @@ static int describe_profile(const char *name)
 		memcpy(desired, defaults, size);
 		if (patch_spec_blob(desired, saved_spec)) goto out;
 	}
-	printf("profile\t%s\nactive\t%s\nsaved\t%d\ncurrent_known\t%d\n",
-	       name, status < 0 ? "unknown" : status ? "1" : "0",
-	       have_saved, live != NULL);
+	if (inspect_fmt) {
+		printf("name\t%s\nactive\t%d\npersisted\t%d\n",
+		       name, status == 1 ? 1 : 0, have_saved);
+	} else {
+		printf("profile\t%s\nactive\t%s\nsaved\t%d\ncurrent_known\t%d\n",
+		       name, status < 0 ? "unknown" : status ? "1" : "0",
+		       have_saved, live != NULL);
+	}
+	{
+		const fdt32_t *gclaims = fdt_getprop(defaults, 0, "espressif,gpio-claims", &len);
+		if (gclaims && len > 0 && !(len % (int)sizeof(*gclaims))) {
+			printf("gpio_claims\t");
+			for (i = 0; i < len / (int)sizeof(*gclaims); i++)
+				printf("%s%u", i ? "," : "", fdt32_to_cpu(gclaims[i]));
+			putchar('\n');
+		} else if (inspect_fmt) {
+			puts("gpio_claims\t-");
+		}
+	}
+	{
+		int rcount = fdt_stringlist_count(defaults, 0, "espressif,resource-claims");
+		if (rcount > 0) {
+			printf("resources\t");
+			for (i = 0; i < rcount; i++)
+				printf("%s%s", i ? (inspect_fmt ? "," : ", ") : "",
+				       fdt_stringlist_get(defaults, 0, "espressif,resource-claims", i, NULL));
+			putchar('\n');
+		} else if (inspect_fmt) {
+			puts("resources\t-");
+		}
+	}
 	while ((node = fdt_next_node(defaults, node, &depth)) >= 0) {
 		const char *parameter = fdt_getprop(defaults, node, "espressif,param-name", &len);
 		const char *route = fdt_getprop(defaults, node, "espressif,route-name", &len);
@@ -1011,10 +1152,12 @@ static int describe_profile(const char *name)
 			putchar('\n');
 		}
 		/* Explicit claims describe fixed wiring, unlike matrix routes. */
-		pins = fdt_getprop(defaults, node, "espressif,gpio-claims", &len);
-		if (pins && len > 0 && !(len % (int)sizeof(*pins)))
-			for (i = 0; i < len / (int)sizeof(*pins); i++)
-				printf("fixed_gpio\t%u\n", fdt32_to_cpu(pins[i]));
+		if (!inspect_fmt) {
+			pins = fdt_getprop(defaults, node, "espressif,gpio-claims", &len);
+			if (pins && len > 0 && !(len % (int)sizeof(*pins)))
+				for (i = 0; i < len / (int)sizeof(*pins); i++)
+					printf("fixed_gpio\t%u\n", fdt32_to_cpu(pins[i]));
+		}
 	}
 	ret = 0;
 out:
@@ -1027,8 +1170,7 @@ static int check_configuration(const char *path)
 	char config[CONFIG_LEN], copy[512], *line, *save, *name;
 	void *blob;
 	size_t size;
-	if (setenv("S31_OVERLAY_PERSIST", path, 1) ||
-	    read_persist(config, sizeof(config))) return -1;
+	if (read_persist_path(path, config, sizeof(config))) return -1;
 	for (line = strtok_r(config, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
 		if (strlen(line) >= sizeof(copy)) { errno = E2BIG; return -1; }
 		strcpy(copy, line);
@@ -1081,10 +1223,49 @@ static void usage(const char *program)
 {
 	fprintf(stderr,
 		"Usage:\n"
-		"  %s list|status|restore|routes NAME|parameters NAME\n"
-		"  %s describe NAME | check CONFIG_FILE\n"
+		"  %s list|status|replay|restore|routes NAME|parameters NAME\n"
+		"  %s describe NAME | inspect NAME | check CONFIG_FILE\n"
 		"  %s apply NAME [KEY=VALUE ...] [--volatile]\n"
-		"  %s remove NAME|--all [--volatile]\n", program, program, program, program);
+		"  %s remove NAME|--all [--volatile] | remove-all [--volatile]\n",
+		program, program, program, program);
+}
+
+static int remove_overlays(const char *name, int persist)
+{
+	char config[CONFIG_LEN] = "", persisted[CONFIG_LEN] = "";
+	struct s31_overlay_list active;
+
+	if (name && !valid_name(name))
+		return 2;
+	if (manager_list(&active))
+		return 1;
+	if (read_current(config, sizeof(config)) ||
+	    (name ? update_config(config, sizeof(config), name, NULL) :
+	     (config[0] = '\0', 0))) {
+		perror("prepare active overlay set");
+		return 1;
+	}
+	if (persist) {
+		if ((read_persist(persisted, sizeof(persisted)) && errno != ENOENT) ||
+		    (name ? update_config(persisted, sizeof(persisted), name, NULL) :
+		     (persisted[0] = '\0', 0))) {
+			perror("prepare persistent overlay set");
+			return 1;
+		}
+	}
+	if (manager_remove(name) && errno != ENOENT) {
+		perror("remove overlay");
+		return 1;
+	}
+	if (reprobe_active(&active, name)) {
+		perror("reprobe removed overlay devices");
+		return 1;
+	}
+	if (write_current(config) || (persist && write_persist(persisted))) {
+		perror("overlay removed, but recording state failed");
+		return 1;
+	}
+	return 0;
 }
 
 static int overlay_main(int argc, char **argv)
@@ -1097,8 +1278,8 @@ static int overlay_main(int argc, char **argv)
 		usage(argv[0]);
 		return 2;
 	}
-	if (!strcmp(argv[1], "describe") && argc == 3) {
-		ret = describe_profile(argv[2]);
+	if ((!strcmp(argv[1], "describe") || !strcmp(argv[1], "inspect")) && argc == 3) {
+		ret = describe_profile(argv[2], !strcmp(argv[1], "inspect"));
 		if (ret) perror("describe overlay");
 		return !!ret;
 	}
@@ -1133,45 +1314,57 @@ static int overlay_main(int argc, char **argv)
 			printf("active: %s id=%d gpios=%016llx\n",
 			       active.items[i].name, active.items[i].id,
 			       (unsigned long long)active.items[i].gpios);
-		if (!read_persist(persisted, sizeof(persisted)))
-			printf("persisted:\n%s", persisted[0] ? persisted : "  (none)\n");
-		else
-			puts("persisted: (none)");
-		return 0;
-	}
-	if (!strcmp(argv[1], "restore")) {
-		int usb_was_active = 0;
-
-		if (read_persist(config, sizeof(config)))
-			return errno == ENODATA || errno == ENODEV || errno == ENOENT ?
-				0 : 1;
-		if (!manager_list(&active))
-			usb_was_active = has_active_overlay(&active, "usb-device");
-		if (manager_remove(NULL) && errno != ENOENT)
-			return 1;
-		if (usb_was_active && reprobe_usb()) {
-			perror("reprobe USB host");
-			return 1;
-		}
-		strcpy(persisted, config);
-		{
+		if (!read_persist(persisted, sizeof(persisted))) {
 			char *save, *line;
 			for (line = strtok_r(persisted, "\n", &save); line;
-			     line = strtok_r(NULL, "\n", &save)) {
-				if (apply_spec(line)) {
-					perror(line);
-					manager_remove(NULL);
-					return 1;
-				}
-				if (spec_is_usb_device(line) && reprobe_usb()) {
-					perror("reprobe USB device");
-					manager_remove("usb-device");
-					reprobe_usb();
-					return 1;
-				}
-			}
+			     line = strtok_r(NULL, "\n", &save))
+				printf("persisted: %s\n", line);
 		}
-		return write_current(config) ? 1 : 0;
+		return 0;
+	}
+	if (!strcmp(argv[1], "replay") || !strcmp(argv[1], "restore")) {
+		char *save, *line;
+
+		if (read_persist(persisted, sizeof(persisted)))
+			return errno == ENOENT ? 0 : 1;
+		if (read_current(config, sizeof(config)))
+			return 1;
+		for (line = strtok_r(persisted, "\n", &save); line;
+		     line = strtok_r(NULL, "\n", &save)) {
+			char name[NAME_LEN];
+			size_t length = strcspn(line, " \t");
+			void *blob;
+			size_t size;
+
+			if (!length || length >= sizeof(name))
+				return 1;
+			memcpy(name, line, length);
+			name[length] = '\0';
+			if (prepare_spec_blob(line, &blob, &size)) {
+				perror(line);
+				return 1;
+			}
+			int unchanged = active_spec_matches(name, blob, size, config);
+			int failed = update_config(config, sizeof(config), name, line);
+			if (!failed && !unchanged)
+				failed = invalidate_current_profile(config, name) ||
+					 apply_blob(blob, size);
+			free(blob);
+			if (!failed && !unchanged && reprobe_overlay(name)) {
+				int saved = errno;
+				manager_remove(name);
+				reprobe_overlay(name);
+				errno = saved;
+				failed = 1;
+			}
+			if (failed) {
+				perror(line);
+				return 1;
+			}
+			if (write_current(config))
+				return 1;
+		}
+		return 0;
 	}
 	if (!strcmp(argv[1], "apply")) {
 		void *blob;
@@ -1227,10 +1420,10 @@ static int overlay_main(int argc, char **argv)
 			return 1;
 		}
 		free(blob);
-		if (!unchanged && spec_is_usb_device(spec) && reprobe_usb()) {
-			perror("reprobe USB device");
-			manager_remove("usb-device");
-			reprobe_usb();
+		if (!unchanged && reprobe_overlay(argv[2])) {
+			perror("reprobe overlay device");
+			manager_remove(argv[2]);
+			reprobe_overlay(argv[2]);
 			return 1;
 		}
 		if (write_current(config) || (persist && write_persist(persisted))) {
@@ -1242,7 +1435,6 @@ static int overlay_main(int argc, char **argv)
 	}
 	if (!strcmp(argv[1], "remove")) {
 		const char *name;
-		int usb_was_active = 0;
 		if (argc < 3 || argc > 4) {
 			usage(argv[0]);
 			return 2;
@@ -1254,44 +1446,26 @@ static int overlay_main(int argc, char **argv)
 			return 2;
 		}
 		name = !strcmp(argv[2], "--all") ? NULL : argv[2];
-		if (name && !valid_name(name))
+		return remove_overlays(name, persist);
+	}
+	if (!strcmp(argv[1], "remove-all")) {
+		if (argc > 3) {
+			usage(argv[0]);
 			return 2;
-		if ((!name || !strcmp(name, "usb-device")) &&
-		    !manager_list(&active))
-			usb_was_active = has_active_overlay(&active, "usb-device");
-		if (read_current(config, sizeof(config)) ||
-		    (name ? update_config(config, sizeof(config), name, NULL) :
-		     (config[0] = '\0', 0))) {
-			perror("prepare active overlay set");
-			return 1;
 		}
-		if (persist) {
-			if ((read_persist(persisted, sizeof(persisted)) && errno != ENOENT) ||
-			    (name ? update_config(persisted, sizeof(persisted), name, NULL) :
-			     (persisted[0] = '\0', 0))) {
-				perror("prepare persistent overlay set");
-				return 1;
-			}
+		if (argc == 3 && !strcmp(argv[2], "--volatile"))
+			persist = 0;
+		else if (argc == 3) {
+			usage(argv[0]);
+			return 2;
 		}
-		if (manager_remove(name) && errno != ENOENT) {
-			perror("remove overlay");
-			return 1;
-		}
-		if (usb_was_active && reprobe_usb()) {
-			perror("reprobe USB host");
-			return 1;
-		}
-		if (write_current(config) || (persist && write_persist(persisted))) {
-			perror("overlay removed, but recording state failed");
-			return 1;
-		}
-		return 0;
+		return remove_overlays(NULL, persist);
 	}
 	usage(argv[0]);
 	return 2;
 }
 
-int main(int argc, char **argv)
+int esp32_overlay_main(int argc, char **argv)
 {
 	int fd, ret;
 
@@ -1300,7 +1474,7 @@ int main(int argc, char **argv)
 			!strcmp(argv[1], "check") ||
 			!strcmp(argv[1], "parameters")))
 		return overlay_main(argc, argv);
-	fd = open(LOCK_FILE, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	fd = open(lock_file(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
 	if (fd < 0 || flock(fd, LOCK_EX)) {
 		perror("lock overlay state");
 		if (fd >= 0)
@@ -1311,3 +1485,10 @@ int main(int argc, char **argv)
 	close(fd);
 	return ret;
 }
+
+#ifndef ESP32_CONFIG_MULTICALL
+int main(int argc, char **argv)
+{
+	return esp32_overlay_main(argc, argv);
+}
+#endif

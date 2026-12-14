@@ -7,3 +7,4 @@ devpts   /dev/pts devpts   defaults 0 0
 tmpfs /run     tmpfs mode=0755,nosuid,nodev 0 0
 tmpfs /tmp     tmpfs mode=1777,nosuid,nodev 0 0
 tmpfs /var/log tmpfs mode=0755,nosuid,nodev 0 0
+mtd:persist /persist jffs2 defaults 0 0

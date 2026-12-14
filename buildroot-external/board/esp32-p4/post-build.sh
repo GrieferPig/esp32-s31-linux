@@ -4,11 +4,25 @@ set -eu
 
 target_dir="$1"
 
-# Keep association and address assignment manual during bring-up.
-rm -f "${target_dir}/etc/init.d/S40network"
+# Ensure interfaces.d exists so post-fakeroot links it into /persist.
+mkdir -p "${target_dir}/etc/network/interfaces.d"
+
+uart_getty='ttyS0::respawn:/sbin/getty -L ttyS0 115200 vt100'
+if [ -f "${target_dir}/etc/inittab" ] && ! grep -qxF "$uart_getty" "${target_dir}/etc/inittab"; then
+	printf '%s\n' "$uart_getty" >> "${target_dir}/etc/inittab"
+fi
 
 # The read-only root filesystem has no persistent seed file.
 rm -f "${target_dir}/etc/init.d/S01seedrng"
+
+# Keep packaged DT overlays in sync with the rebuilt P4 kernel images.
+if [ -n "${BINARIES_DIR:-}" ] && [ -d "${target_dir}/usr/lib/esp32-overlays" ]; then
+	for dtbo in "${BINARIES_DIR}"/esp32p4-overlay-*.dtbo; do
+		[ -f "$dtbo" ] || continue
+		name="${dtbo##*/esp32p4-overlay-}"
+		install -D -m 0644 "$dtbo" "${target_dir}/usr/lib/esp32-overlays/${name}"
+	done
+fi
 
 rm -rf \
 	"${target_dir}/tmp" \

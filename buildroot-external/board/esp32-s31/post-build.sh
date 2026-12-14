@@ -10,6 +10,11 @@ script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 	--target-dir "$target_dir" \
 	--kernel-config "$S31_KERNEL_CONFIG"
 
+usb_getty='ttyGS0::respawn:/sbin/getty -L ttyGS0 115200 vt100'
+if [ -f "$target_dir/etc/inittab" ] && ! grep -qxF "$usb_getty" "$target_dir/etc/inittab"; then
+	printf '%s\n' "$usb_getty" >> "$target_dir/etc/inittab"
+fi
+
 if grep -Eq '^CONFIG_FB_ESP32S31_(I80|RGB)=y$' "$S31_KERNEL_CONFIG"; then
 	lcd_getty='tty1::respawn:/sbin/getty 38400 tty1 linux'
 	if ! grep -qxF "$lcd_getty" "$target_dir/etc/inittab"; then
