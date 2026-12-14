@@ -3,6 +3,7 @@
 set -eu
 
 target_dir="$1"
+script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 
 # Ensure interfaces.d exists so post-fakeroot links it into /persist.
 mkdir -p "${target_dir}/etc/network/interfaces.d"
@@ -23,6 +24,10 @@ if [ -n "${BINARIES_DIR:-}" ] && [ -d "${target_dir}/usr/lib/esp32-overlays" ]; 
 		install -D -m 0644 "$dtbo" "${target_dir}/usr/lib/esp32-overlays/${name}"
 	done
 fi
+
+# Trim non-essential CPython stdlib modules/extensions and align shared libs to 64 KiB.
+"${script_dir}/../esp32-common/prune-python3.sh" "$target_dir"
+"${script_dir}/fix-p4-shlibs.sh" "$target_dir"
 
 rm -rf \
 	"${target_dir}/tmp" \

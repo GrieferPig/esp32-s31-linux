@@ -14,7 +14,7 @@ BOARDS = ("generic", "coreboard", "korvo")
 ARTIFACTS = ("spl_app.bin", "u-boot.itb", "xipImage", "rootfs.squashfs",
              "radio.bin", "radio-split.json")
 RADIO_PARTITION_OFFSET = 0x6E000
-RADIO_PARTITION_SIZE = 0x1C0000
+RADIO_PARTITION_SIZE = 0x1A0000
 PAGE_SIZE = 4096
 ROLES = (("common", 0), ("wifi", 1), ("bt", 2), ("wpan", 3))
 

@@ -7,9 +7,9 @@ BR2_RISCV_32=y
 BR2_TOOLCHAIN_EXTERNAL=y
 BR2_TOOLCHAIN_EXTERNAL_P4=y
 BR2_TARGET_OPTIMIZATION="-Os -fPIE -march=rv32imac_zicsr_zifencei -mabi=ilp32"
-BR2_TARGET_LDFLAGS="-static-pie -Wl,-z,max-page-size=0x10000 -Wl,-z,common-page-size=0x10000 -Wl,-z,norelro -Wl,-T,$(BR2_EXTERNAL_ESP32_S31_PATH)/board/esp32-p4/p4-xip-pie.lds"
+BR2_TARGET_LDFLAGS="-Wl,-z,max-page-size=0x10000 -Wl,-z,common-page-size=0x10000"
 BR2_OPTIMIZE_S=y
-BR2_STATIC_LIBS=y
+BR2_SHARED_LIBS=y
 BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_ESP32_S31_PATH)/board/esp32-p4/patches"
 BR2_REPRODUCIBLE=y
 BR2_TARGET_GENERIC_HOSTNAME="esp32-p4"
@@ -25,7 +25,7 @@ BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_ESP32_S31_PATH)/board/esp32-p4/post
 BR2_LINUX_KERNEL=y
 BR2_LINUX_KERNEL_CUSTOM_GIT=y
 BR2_LINUX_KERNEL_CUSTOM_REPO_URL="https://github.com/GrieferPig/linux-esp32-s31.git"
-BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION="8c2a1cdf2c386cd3ad691b552c0ff0b528516459"
+BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION="075a68708a9e66dc100bf33175f75c234e2aa784"
 BR2_LINUX_KERNEL_DEFCONFIG="esp32p4"
 BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_ESP32_S31_PATH)/board/esp32-p4/linux-media.config"
 BR2_LINUX_KERNEL_IMAGE_TARGET_CUSTOM=y
@@ -43,6 +43,29 @@ BR2_PACKAGE_HOST_UBOOT_TOOLS_FIT_SUPPORT=y
 BR2_PACKAGE_ESP32_DT=y
 BR2_PACKAGE_ESP32_DT_OVERLAY_PREFIX="esp32p4-overlay-"
 BR2_PACKAGE_ESP32_CONFIG=y
+BR2_PACKAGE_LIBGPIOD2=y
+BR2_PACKAGE_LIBGPIOD2_TOOLS=y
+BR2_PACKAGE_I2C_TOOLS=y
+BR2_PACKAGE_ALSA_UTILS=y
+# BR2_PACKAGE_ALSA_UTILS_ALSACTL is not set
+# BR2_PACKAGE_ALSA_UTILS_ALSAMIXER is not set
+BR2_PACKAGE_ALSA_UTILS_APLAY=y
+BR2_PACKAGE_ALSA_LIB_PCM_PLUGINS="null extplug ioplug"
+BR2_PACKAGE_ALSA_LIB_CTL_PLUGINS="ext"
+# BR2_PACKAGE_ALSA_LIB_ALOAD is not set
+# BR2_PACKAGE_ALSA_LIB_MIXER is not set
+# BR2_PACKAGE_ALSA_LIB_RAWMIDI is not set
+# BR2_PACKAGE_ALSA_LIB_HWDEP is not set
+# BR2_PACKAGE_ALSA_LIB_SEQ is not set
+# BR2_PACKAGE_ALSA_LIB_UCM is not set
+# BR2_PACKAGE_ALSA_LIB_OLD_SYMBOLS is not set
+# BR2_PACKAGE_ALSA_LIB_TOPOLOGY is not set
+BR2_PACKAGE_CAN_UTILS=y
+BR2_PACKAGE_DTC=y
+BR2_PACKAGE_PYTHON3=y
+BR2_PACKAGE_PYTHON3_PYC_ONLY=y
+BR2_PACKAGE_PYTHON3_ZLIB=y
+BR2_PACKAGE_PYTHON3_UNICODEDATA=y
 # BR2_PACKAGE_ESP_SIMD is not set
 BR2_PACKAGE_P4_FIRMWARE=y
 BR2_LINUX_KERNEL_INTREE_DTSO_NAMES="espressif/esp32p4-overlay-framebuffer espressif/esp32p4-overlay-gpspi2 espressif/esp32p4-overlay-gpspi3 espressif/esp32p4-overlay-i2c0 espressif/esp32p4-overlay-i2s1 espressif/esp32p4-overlay-i2s2 espressif/esp32p4-overlay-lp-i2c espressif/esp32p4-overlay-lp-spi espressif/esp32p4-overlay-lp-uart espressif/esp32p4-overlay-parlio espressif/esp32p4-overlay-timers espressif/esp32p4-overlay-twai0 espressif/esp32p4-overlay-twai1 espressif/esp32p4-overlay-twai2 espressif/esp32p4-overlay-uart1 espressif/esp32p4-overlay-uart2 espressif/esp32p4-overlay-uart3 espressif/esp32p4-overlay-uart4 espressif/esp32p4-overlay-watchdogs"
