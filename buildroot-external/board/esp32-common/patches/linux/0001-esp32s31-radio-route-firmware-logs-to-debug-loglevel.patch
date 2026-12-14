@@ -1,0 +1,25 @@
+From: GrieferPig <grieferpig@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 22:50:00 -0800
+Subject: [PATCH] riscv: esp32s31: route radio firmware logs to debug loglevel
+
+Route s31_linux_vprintf() through vprintk_emit() at LOGLEVEL_DEBUG so
+ESP32-S31 radio firmware messages remain available in dmesg without
+flooding the serial console.
+
+---
+ drivers/platform/esp32s31-radio-rtos.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/platform/esp32s31-radio-rtos.c b/drivers/platform/esp32s31-radio-rtos.c
+index ebb5b9be0570..757c0e9b2025 100644
+--- a/drivers/platform/esp32s31-radio-rtos.c
++++ b/drivers/platform/esp32-s31-linux/drivers/platform/esp32s31-radio-rtos.c
+@@ -1090,7 +1090,7 @@ void s31_linux_vprintf(const char *fmt, void *arguments)
+     va_list args = arguments;
+ 
+     _Static_assert(sizeof(va_list) == sizeof(void *), "RV32 va_list import ABI");
+-    vprintk(fmt, args);
++    vprintk_emit(0, LOGLEVEL_DEBUG, NULL, fmt, args);
+ }
+ 
+ void s31_linux_task_dump_all(void)

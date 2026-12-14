@@ -16,6 +16,7 @@ int config_exec(char *const args[]);
 int config_settings(const char *name, int argc, char **argv);
 int config_service(const char *service, const char *action);
 int config_wifi(int argc, char **argv);
+int config_wifi_scan(void);
 bool config_usb_feature(const char *key);
 int config_usb(int argc, char **argv);
 int config_soc(void);

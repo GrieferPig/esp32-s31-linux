@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* IEEE 802.11i WPA passphrase derivation (PBKDF2-HMAC-SHA1, 4096 rounds). */
+/* IEEE 802.11i WPA passphrase derivation (PBKDF2-HMAC-SHA1, 4096 rounds) and Wi-Fi scanning. */
+#define _GNU_SOURCE
 #include "settings.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+extern char **environ;
 
 static uint32_t rot(uint32_t v, unsigned shift)
 {
@@ -116,7 +123,7 @@ int config_wifi(int argc, char **argv)
 	int ret = 1;
 
 	if (!n || n > 32)
-		return config_error("SSID must be 1–32 bytes.");
+		return config_error("SSID must be 1-32 bytes.");
 	if (len && (len < 8 || len > 63))
 		return config_error("Passphrase must be 8 to 63 characters.");
 	if (!config_persist(config_root()))
@@ -137,4 +144,252 @@ int config_wifi(int argc, char **argv)
 			config_service("/etc/init.d/S40network", "restart");
 	free(wpa); free(iface);
 	return ret;
+}
+
+#define MAX_WIFI_NETS 64
+
+struct wifi_net {
+	char ssid[33];
+	int signal;
+	bool has_signal;
+	char security[16];
+};
+
+static FILE *spawn_read(char *const args[], pid_t *out_pid)
+{
+	int p[2], rc, count = 0;
+	char **dup_args;
+	posix_spawn_file_actions_t fa;
+	pid_t pid;
+
+	*out_pid = -1;
+	while (args[count])
+		count++;
+	dup_args = calloc((size_t)count + 1, sizeof(*dup_args));
+	if (!dup_args)
+		return NULL;
+	for (int i = 0; i < count; i++) {
+		dup_args[i] = strdup(args[i]);
+		if (!dup_args[i]) {
+			while (--i >= 0)
+				free(dup_args[i]);
+			free(dup_args);
+			return NULL;
+		}
+	}
+	if (pipe(p) < 0) {
+		for (int i = 0; i < count; i++)
+			free(dup_args[i]);
+		free(dup_args);
+		return NULL;
+	}
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addclose(&fa, p[0]);
+	posix_spawn_file_actions_adddup2(&fa, p[1], STDOUT_FILENO);
+	posix_spawn_file_actions_addclose(&fa, p[1]);
+	posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+	rc = posix_spawnp(&pid, dup_args[0], &fa, NULL, dup_args, environ);
+	posix_spawn_file_actions_destroy(&fa);
+	for (int i = 0; i < count; i++)
+		free(dup_args[i]);
+	free(dup_args);
+	close(p[1]);
+	if (rc) {
+		close(p[0]);
+		return NULL;
+	}
+	FILE *fp = fdopen(p[0], "r");
+	if (!fp) {
+		close(p[0]);
+		while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+			;
+		return NULL;
+	}
+	*out_pid = pid;
+	return fp;
+}
+
+static int spawn_close(FILE *fp, pid_t pid)
+{
+	int status = 0, rc;
+
+	if (fp)
+		fclose(fp);
+	if (pid <= 0)
+		return 1;
+	do {
+		rc = waitpid(pid, &status, 0);
+	} while (rc < 0 && errno == EINTR);
+	return rc < 0 || !WIFEXITED(status) ? 1 : WEXITSTATUS(status);
+}
+
+static bool valid_scan_ssid(const char *s)
+{
+	size_t len;
+
+	if (!s || !*s)
+		return false;
+	/* Skip hidden/null-escaped SSIDs such as \x00\x00... */
+	if (!strncmp(s, "\\x00", 4))
+		return false;
+	if (strpbrk(s, "\r\n\t\033"))
+		return false;
+	len = strlen(s);
+	return len > 0 && len <= 32;
+}
+
+static void add_wifi_net(struct wifi_net *nets, size_t *count,
+			 const char *ssid, int signal, bool has_signal,
+			 const char *security)
+{
+	if (!valid_scan_ssid(ssid))
+		return;
+	for (size_t i = 0; i < *count; i++) {
+		if (!strcmp(nets[i].ssid, ssid)) {
+			if (has_signal && (!nets[i].has_signal || signal > nets[i].signal)) {
+				nets[i].signal = signal;
+				nets[i].has_signal = true;
+			}
+			if (!strcmp(nets[i].security, "Open") && strcmp(security, "Open")) {
+				snprintf(nets[i].security, sizeof(nets[i].security), "%s", security);
+			}
+			return;
+		}
+	}
+	if (*count >= MAX_WIFI_NETS)
+		return;
+	struct wifi_net *n = &nets[(*count)++];
+	snprintf(n->ssid, sizeof(n->ssid), "%s", ssid);
+	n->signal = signal;
+	n->has_signal = has_signal;
+	snprintf(n->security, sizeof(n->security), "%s", security);
+}
+
+static bool scan_iw(struct wifi_net *nets, size_t *count)
+{
+	char *args[] = {"iw", "dev", "wlan0", "scan", NULL};
+	pid_t pid = -1;
+	FILE *fp = spawn_read(args, &pid);
+	char line[512];
+	char cur_ssid[64] = "";
+	char cur_sec[16] = "Open";
+	int cur_sig = -999;
+	bool cur_has_sig = false;
+
+	if (!fp)
+		return false;
+	while (fgets(line, sizeof(line), fp)) {
+		line[strcspn(line, "\r\n")] = '\0';
+		if (!strncmp(line, "BSS ", 4)) {
+			if (cur_ssid[0])
+				add_wifi_net(nets, count, cur_ssid, cur_sig, cur_has_sig, cur_sec);
+			cur_ssid[0] = '\0';
+			strcpy(cur_sec, "Open");
+			cur_sig = -999;
+			cur_has_sig = false;
+			continue;
+		}
+		char *p = line + strspn(line, " \t");
+		if (!strncmp(p, "SSID: ", 6)) {
+			snprintf(cur_ssid, sizeof(cur_ssid), "%s", p + 6);
+		} else if (!strncmp(p, "signal: ", 8)) {
+			cur_sig = (int)strtol(p + 8, NULL, 10);
+			cur_has_sig = true;
+		} else if (!strncmp(p, "RSN:", 4)) {
+			strcpy(cur_sec, "WPA2/3");
+		} else if (!strncmp(p, "WPA:", 4) && !strcmp(cur_sec, "Open")) {
+			strcpy(cur_sec, "WPA");
+		} else if (!strncmp(p, "capability:", 11) && strstr(p, "Privacy") &&
+			   !strcmp(cur_sec, "Open")) {
+			strcpy(cur_sec, "Secured");
+		}
+	}
+	if (cur_ssid[0])
+		add_wifi_net(nets, count, cur_ssid, cur_sig, cur_has_sig, cur_sec);
+	return spawn_close(fp, pid) == 0;
+}
+
+static bool scan_wpa_cli(struct wifi_net *nets, size_t *count)
+{
+	char *trig[] = {"wpa_cli", "-i", "wlan0", "scan", NULL};
+	char *res[] = {"wpa_cli", "-i", "wlan0", "scan_results", NULL};
+	pid_t pid = -1;
+	FILE *fp;
+	char line[512];
+
+	fp = spawn_read(trig, &pid);
+	if (fp) {
+		bool ok = false;
+		while (fgets(line, sizeof(line), fp))
+			if (!strncmp(line, "OK", 2))
+				ok = true;
+		spawn_close(fp, pid);
+		if (ok)
+			sleep(2);
+	}
+	fp = spawn_read(res, &pid);
+	if (!fp)
+		return false;
+	while (fgets(line, sizeof(line), fp)) {
+		line[strcspn(line, "\r\n")] = '\0';
+		if (!strncmp(line, "bssid", 5))
+			continue;
+		char *p = line;
+		char *bssid = strsep(&p, "\t");
+		char *freq = strsep(&p, "\t");
+		char *sig = strsep(&p, "\t");
+		char *flags = strsep(&p, "\t");
+		char *ssid = p;
+		const char *sec = "Open";
+
+		if (!bssid || !freq || !sig || !flags || !ssid)
+			continue;
+		if (strstr(flags, "WPA3") || strstr(flags, "SAE"))
+			sec = "WPA3";
+		else if (strstr(flags, "WPA2"))
+			sec = "WPA2";
+		else if (strstr(flags, "WPA"))
+			sec = "WPA";
+		else if (strstr(flags, "WEP"))
+			sec = "WEP";
+		add_wifi_net(nets, count, ssid, (int)strtol(sig, NULL, 10), true, sec);
+	}
+	return spawn_close(fp, pid) == 0;
+}
+
+static int cmp_wifi_net(const void *a, const void *b)
+{
+	const struct wifi_net *na = a, *nb = b;
+
+	if (na->has_signal != nb->has_signal)
+		return nb->has_signal - na->has_signal;
+	if (na->signal != nb->signal)
+		return nb->signal - na->signal;
+	return strcmp(na->ssid, nb->ssid);
+}
+
+int config_wifi_scan(void)
+{
+	struct wifi_net nets[MAX_WIFI_NETS];
+	size_t count = 0;
+	bool ok;
+
+	if (*config_root())
+		return config_error("Wi-Fi scan requires the live system.");
+	if (access("/sys/class/net/wlan0", F_OK) != 0)
+		return config_error("wlan0 interface is not available.");
+	ok = scan_iw(nets, &count);
+	if (!ok || count == 0)
+		ok |= scan_wpa_cli(nets, &count);
+	if (!ok && count == 0)
+		return config_error("Wi-Fi scan failed.");
+	if (count > 1)
+		qsort(nets, count, sizeof(nets[0]), cmp_wifi_net);
+	for (size_t i = 0; i < count; i++) {
+		if (nets[i].has_signal)
+			printf("%s\t%d dBm\t%s\n", nets[i].ssid, nets[i].signal, nets[i].security);
+		else
+			printf("%s\t-\t%s\n", nets[i].ssid, nets[i].security);
+	}
+	return 0;
 }

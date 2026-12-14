@@ -374,6 +374,8 @@ int config_dispatch(int argc, char **argv)
 		return config_settings("do_timezone", 1, argv + 1);
 	if (!strcmp(command, "status") && argc == 1)
 		return status();
+	if (!strcmp(command, "wifi-scan") && argc == 1)
+		return config_wifi_scan();
 	if (!strcmp(command, "password") && argc == 1) {
 		char *args[] = {"passwd", NULL};
 		return *config_root() ? config_error("Password change requires the live system.") :
